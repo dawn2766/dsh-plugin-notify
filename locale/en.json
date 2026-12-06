@@ -1,6 +1,7 @@
 {
   "meta": {
     "title": "System notifications",
-    "description": "Shows always-on-top system alerts with distinct chimes when an agent finishes a task, waits for tool approval, asks a question, or ends with an error. Configure foreground-session muting, subagent filtering, persistent notifications, and chime volume under Settings > Notifications; click any alert to jump straight back to that session."
+    "description": "Shows always-on-top system alerts with distinct chimes when an agent finishes a task, waits for tool approval, asks a question, or ends with an error. Configure foreground-session muting, subagent filtering, persistent notifications, and chime volume under Settings > Notifications; click any alert to jump straight back to that session.",
+    "detail": "README.en.md"
   }
 }

@@ -1,31 +1,24 @@
-<div align="center">
-  <img src="icon.svg" width="72" height="72" alt="dsh-plugin-notify icon" />
-  <h1>dsh-plugin-notify</h1>
-  <p><strong>DeepSeek Harness（DSH）轻量级系统通知与提示音插件</strong></p>
-  <p>任务完成、等待审批、需要回答、异常结束四态提醒 · Windows 原生全屏置顶弹窗 · Web Audio 分态提示音 · 零外部依赖</p>
-</div>
+# dsh-plugin-notify
 
----
+**简体中文** · [English](README.en.md)
+
+DeepSeek Harness（DSH）轻量级系统通知与提示音插件。在任务完成、等待审批、需要回答或异常结束时弹出 **Windows 原生置顶弹窗** 并播放 Web Audio 分态提示音，零外部依赖，点击通知即可置顶唤醒窗口并直达对应会话。
 
 ## 界面预览
 
 ### Windows 原生置顶弹窗（深色 / 浅色双主题）
 
-基于 32 位逐像素 Alpha 分层窗口与 ClearType 文本渲染，支持全屏视频/游戏上层显示、状态徽章区分、多通知自动堆叠与顶部汇总清除栏；点击任意通知即可置顶唤醒 DeepSeek Harness 并跳转至对应会话。
+基于 32 位逐像素 Alpha 分层窗口与 ClearType 文本渲染，支持置顶显示（兼容全屏视频/游戏场景）、状态徽章区分、多通知自动堆叠与顶部汇总清除栏；点击任意通知即可唤醒 DeepSeek Harness 并跳转至对应会话。
 
 | 深色主题（Dark） | 浅色主题（Light） |
 | :---: | :---: |
-| ![深色主题四态原生通知弹窗](docs/screenshots/toast-dark.png) | ![浅色主题四态原生通知弹窗](docs/screenshots/toast-light.png) |
+| [docs/screenshots/toast-dark.png] | [docs/screenshots/toast-light.png] |
 
 ### 设置页（设置 > 通知）
 
 与 DeepSeek Harness 原生主题令牌深度融合，提供通知行为开关、提示音音量滑块、四态实时试听测试与一键清除所有通知。
 
-<div align="center">
-  <img src="docs/screenshots/settings-notify.png" width="680" alt="DeepSeek Harness 设置 > 通知 界面" />
-</div>
-
----
+[docs/screenshots/settings-notify.png]
 
 ## 核心特性
 
@@ -40,7 +33,7 @@
 | **需要回答** | 蓝色 · 需要回答 | 完整兼容 `ask_user_question` 前台倒计时与 `ASK_TIMED_OUT` 挂起态 | 轻快双音上滑（E5 → B5/C6） | 回复问题、点击跳转或手动关闭 |
 | **异常结束** | 红色 · 异常结束 | 覆盖模型异常（`error`）、长度截断（`max-tokens`）、策略拦截（`blocked`）、钩子中止与 `agent/error` | 柔和下行提醒音（C5 → G4） | 点击跳转、手动关闭或重新发起对话 |
 
-### 2. Windows 原生全屏置顶与跨平台兜底
+### 2. Windows 原生置顶与跨平台兜底
 
 - **单进程懒启动**：仅在需要弹窗时拉起轻量原生宿主进程，空闲 60 秒自动退出，不常驻占用内存。
 - **高清晰度渲染**：32 位逐像素 Alpha 分层窗口 + ClearType 次像素文本渲染、抗锯齿圆角、1px 像素对齐发丝边框、自动识别 DeepSeek Harness 应用图标。
@@ -52,8 +45,6 @@
 - **窗口与视图感知**：实时同步窗口焦点、页面可见性、当前会话、侧边栏面板与设置弹窗状态。仅当用户正停留在目标会话窗口时静默；即使 DSH 在前台，只要位于侧边栏标签页或设置弹窗中仍会正常提醒。
 - **子代理静默**：默认过滤后台子代理（Subagent）会话状态，避免干扰主流程。
 - **多端音效防重**：同时打开多个 DSH 窗口或浏览器标签页时，仅由主活跃端播放一次提示音。
-
----
 
 ## 安装方式
 
@@ -83,8 +74,6 @@ git clone https://github.com/dawn2766/dsh-plugin-notify.git
 
 > 安装完成后刷新页面或重启 DeepSeek Harness，即可在 **设置 > 通知** 中查看并配置插件。
 
----
-
 ## 配置项说明
 
 所有配置均自动持久化至当前 DSH Profile：
@@ -96,8 +85,6 @@ git clone https://github.com/dawn2766/dsh-plugin-notify.git
 | `muteSubagent` | `boolean` | `true` | 过滤后台子代理会话通知，仅提醒主会话 |
 | `persistent` | `boolean` | `true` | 通知常驻，仅在点击跳转或手动关闭后消失；关闭后 6 秒自动消失（鼠标悬停暂停计时） |
 | `volume` | `number` | `60` | 提示音音量（`0`–`100`，`0` 为静音） |
-
----
 
 ## 目录结构
 
@@ -119,10 +106,10 @@ dsh-plugin-notify/
 │   └── notify.test.mjs           # 单元测试
 ├── cordis.patch.yml              # DSH Bundle 注册补丁
 ├── icon.svg                      # 插件图标
-└── package.json                  # 插件清单与 npm 发布配置
+├── package.json                  # 插件清单与 npm 发布配置
+├── README.md                     # 中文文档
+└── README.en.md                  # English documentation
 ```
-
----
 
 ## 开发与测试
 
