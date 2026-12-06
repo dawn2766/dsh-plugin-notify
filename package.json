@@ -1,6 +1,6 @@
 {
   "name": "@dawn2766/dsh-plugin-notify",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Lightweight desktop notifications and sound alerts for DeepSeek Harness",
   "license": "MIT",

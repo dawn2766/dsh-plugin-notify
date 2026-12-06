@@ -6,13 +6,13 @@
 
 | 深色主题（Dark） | 浅色主题（Light） |
 | :---: | :---: |
-| [screenshots/toast-dark.png] | [screenshots/toast-light.png] |
+| ![深色主题四态原生通知弹窗](screenshots/toast-dark.png) | ![浅色主题四态原生通知弹窗](screenshots/toast-light.png) |
 
 ### 设置页（设置 > 通知）
 
 与 DeepSeek Harness 原生主题令牌深度融合，提供通知行为开关、提示音音量滑块、四态实时试听测试与一键清除所有通知。
 
-[screenshots/settings-notify.png]
+![DeepSeek Harness 设置 > 通知 界面](screenshots/settings-notify.png)
 
 ## 核心特性
 

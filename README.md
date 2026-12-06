@@ -16,7 +16,7 @@
 
 | 深色主题（Dark） | 浅色主题（Light） |
 | :---: | :---: |
-| [docs/screenshots/toast-dark.png] | [docs/screenshots/toast-light.png] |
+| ![深色主题四态原生通知弹窗](docs/screenshots/toast-dark.png) | ![浅色主题四态原生通知弹窗](docs/screenshots/toast-light.png) |
 
 ### 设置页（设置 > 通知）
 

@@ -16,7 +16,7 @@ Built on a 32-bit per-pixel alpha layered window with ClearType text rendering, 
 
 | Dark Theme | Light Theme |
 | :---: | :---: |
-| [docs/screenshots/toast-dark.png] | [docs/screenshots/toast-light.png] |
+| ![Dark theme four-state native toast notifications](docs/screenshots/toast-dark.png) | ![Light theme four-state native toast notifications](docs/screenshots/toast-light.png) |
 
 ### Settings Page (Settings > Notifications)
 

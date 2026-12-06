@@ -6,13 +6,13 @@ Built on a 32-bit per-pixel alpha layered window with ClearType text rendering, 
 
 | Dark Theme | Light Theme |
 | :---: | :---: |
-| [screenshots/toast-dark.png] | [screenshots/toast-light.png] |
+| ![Dark theme four-state native toast notifications](screenshots/toast-dark.png) | ![Light theme four-state native toast notifications](screenshots/toast-light.png) |
 
 ### Settings Page (Settings > Notifications)
 
 Styled with DeepSeek Harness native theme tokens, offering behavior toggles, a chime volume slider, live four-state preview buttons, and one-click dismissal.
 
-[screenshots/settings-notify.png]
+![DeepSeek Harness Settings > Notifications page](screenshots/settings-notify.png)
 
 ## Key Features
 
