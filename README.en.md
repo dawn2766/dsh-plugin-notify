@@ -58,20 +58,18 @@ Synthesized via Web Audio API with no bundled audio assets, so you can tell each
 
 ## Installation
 
-### Option 1: Install from GitHub (Recommended)
+### Option 1: Install from npm (Recommended)
 
 Open **Plugins > Add plugin** in DeepSeek Harness, or ask the agent to install via `plugin_manager`:
 
 ```text
-github:dawn2766/dsh-plugin-notify
+@dawn2766/dsh-plugin-notify
 ```
 
-### Option 2: Install from npm
-
-Once published to npm, install directly from **Plugins > Add plugin** using the package name:
+### Option 2: Install from GitHub
 
 ```text
-@dawn2766/dsh-plugin-notify
+github:dawn2766/dsh-plugin-notify
 ```
 
 ### Option 3: Local Clone (Development)

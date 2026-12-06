@@ -58,20 +58,18 @@
 
 ## 安装方式
 
-### 方式一：通过 GitHub 仓库安装（推荐）
+### 方式一：通过 npm 安装（推荐）
 
 在 DeepSeek Harness 中打开 **插件 > 添加插件**，或直接让智能体调用 `plugin_manager` 安装：
 
 ```text
-github:dawn2766/dsh-plugin-notify
+@dawn2766/dsh-plugin-notify
 ```
 
-### 方式二：通过 npm 安装
-
-包名已规范为 `@dawn2766/dsh-plugin-notify`，发布至 npm 后可直接在 **插件 > 添加插件** 中输入包名安装：
+### 方式二：通过 GitHub 仓库安装
 
 ```text
-@dawn2766/dsh-plugin-notify
+github:dawn2766/dsh-plugin-notify
 ```
 
 ### 方式三：本地克隆安装（开发调试）
