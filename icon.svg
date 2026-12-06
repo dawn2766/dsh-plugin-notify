@@ -1,0 +1,15 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M18 7C13.3 7 9.8 10.5 9.8 15.2V20.4L7.7 23.6C7.3 24.2 7.7 25 8.4 25H27.6C28.3 25 28.7 24.2 28.3 23.6L26.2 20.4V15.2C26.2 10.5 22.7 7 18 7Z" fill="url(#dsh-notify-bell)" />
+  <path d="M14.8 27.2C15.5 28.5 16.7 29.2 18 29.2C19.3 29.2 20.5 28.5 21.2 27.2" stroke="url(#dsh-notify-bell)" stroke-width="2.4" stroke-linecap="round" />
+  <circle cx="25.5" cy="10.5" r="4" fill="url(#dsh-notify-dot)" />
+  <defs>
+    <linearGradient id="dsh-notify-bell" x1="10" y1="7" x2="26" y2="29" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7AC2FF" />
+      <stop offset="1" stop-color="#4A65E8" />
+    </linearGradient>
+    <linearGradient id="dsh-notify-dot" x1="22" y1="7" x2="29" y2="14" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFB259" />
+      <stop offset="1" stop-color="#F25A5A" />
+    </linearGradient>
+  </defs>
+</svg>

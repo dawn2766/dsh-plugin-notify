@@ -1,0 +1,342 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import {
+  DEFAULT_CONFIG,
+  CLIENT_STATE_TTL_MS,
+  normalizeConfig,
+  isSubagentSession,
+  shouldSuppressNotification,
+  pickClientContext,
+} from '../lib/config.js'
+import {
+  truncateText,
+  summarizeAssistantText,
+  formatTurnEndError,
+  formatAgentError,
+} from '../lib/summary.js'
+import { apply } from '../index.js'
+
+const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..')
+
+function runTest(name, fn) {
+  return Promise.resolve()
+    .then(fn)
+    .then(() => console.log(`PASS ${name}`))
+}
+
+await runTest('defaults and normalizeConfig', () => {
+  assert.deepEqual(DEFAULT_CONFIG, {
+    enabled: true,
+    muteForegroundSession: true,
+    muteSubagent: true,
+    persistent: true,
+    volume: 60,
+  })
+  assert.equal(normalizeConfig({ volume: 150 }).volume, 100)
+  assert.equal(normalizeConfig({ volume: -20 }).volume, 0)
+  assert.equal(normalizeConfig({ volume: 'bad' }).volume, 60)
+  assert.deepEqual(normalizeConfig({ enabled: false, volume: 42.6 }), {
+    enabled: false,
+    muteForegroundSession: true,
+    muteSubagent: true,
+    persistent: true,
+    volume: 43,
+  })
+})
+
+await runTest('isSubagentSession detection', () => {
+  assert.equal(isSubagentSession(null), false)
+  assert.equal(isSubagentSession({ header: {} }), false)
+  assert.equal(isSubagentSession({ header: { origin: 'subagent' } }), true)
+  assert.equal(isSubagentSession({ header: { parentSession: 's-root' } }), true)
+  assert.equal(isSubagentSession({ header: { delegationDepth: 1 } }), true)
+})
+
+await runTest('foreground session muting including sidebar tab & settings edge cases', () => {
+  const now = 1_000_000
+  const fgViewing = new Map([
+    ['c1', { visible: true, focused: true, activePanelId: null, settingsOpen: false, activeSessionId: 's1', updatedAt: now }],
+  ])
+  assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, sessionId: 's1', clientStates: fgViewing, now }), true)
+  assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, sessionId: 's2', clientStates: fgViewing, now }), false)
+
+  // DSH in foreground with s1 open, but user is on a sidebar tab -> MUST still notify
+  const fgOnSidebarTab = new Map([
+    ['c1', { visible: true, focused: true, activePanelId: 'plugins', settingsOpen: false, activeSessionId: 's1', updatedAt: now }],
+  ])
+  assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, sessionId: 's1', clientStates: fgOnSidebarTab, now }), false)
+
+  // DSH in foreground with s1 open, but Settings modal is open -> MUST still notify
+  const fgSettingsOpen = new Map([
+    ['c1', { visible: true, focused: true, activePanelId: null, settingsOpen: true, activeSessionId: 's1', updatedAt: now }],
+  ])
+  assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, sessionId: 's1', clientStates: fgSettingsOpen, now }), false)
+
+  // Window unfocused -> MUST notify
+  const bgWindow = new Map([
+    ['c1', { visible: true, focused: false, activePanelId: null, settingsOpen: false, activeSessionId: 's1', updatedAt: now }],
+  ])
+  assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, sessionId: 's1', clientStates: bgWindow, now }), false)
+
+  // Expired client state -> MUST notify
+  const staleState = new Map([
+    ['c1', { visible: true, focused: true, activePanelId: null, settingsOpen: false, activeSessionId: 's1', updatedAt: now - CLIENT_STATE_TTL_MS - 1 }],
+  ])
+  assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, sessionId: 's1', clientStates: staleState, now }), false)
+
+  // Subagent filter
+  assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, isSubagent: true, sessionId: 'sub1', clientStates: bgWindow, now }), true)
+  assert.equal(shouldSuppressNotification({ config: { ...DEFAULT_CONFIG, muteSubagent: false }, isSubagent: true, sessionId: 'sub1', clientStates: bgWindow, now }), false)
+
+  // Force bypasses mute
+  assert.equal(shouldSuppressNotification({ config: { ...DEFAULT_CONFIG, enabled: false }, sessionId: 's1', clientStates: fgViewing, now, force: true }), false)
+})
+
+await runTest('pickClientContext chooses newest active theme and locale', () => {
+  const now = 2_000_000
+  const states = new Map([
+    ['old', { theme: 'dark', locale: 'zh-CN', updatedAt: now - 5000 }],
+    ['new', { theme: 'light', locale: 'en-US', updatedAt: now - 1000 }],
+  ])
+  assert.deepEqual(pickClientContext(states, now), { theme: 'light', locale: 'en' })
+})
+
+await runTest('summary: Markdown cleaning, snake_case preservation, code fallback, and error formatting', () => {
+  // Preserves snake_case identifiers while stripping emphasis
+  const md = '### 修复结果\n\n已修复 `win_toast_host` 中的 **边缘发虚** 问题，并保留 snake_case_var 标识符。\n\n```js\nconst a = 1\n```'
+  const summary = summarizeAssistantText(md, 'zh', 88)
+  assert.ok(summary.includes('win_toast_host'))
+  assert.ok(summary.includes('snake_case_var'))
+  assert.ok(!summary.includes('**') && !summary.includes('```'))
+
+  // Pure code block fallback
+  assert.equal(summarizeAssistantText('```ts\nexport const x = 1\n```', 'zh'), '已生成代码片段')
+  assert.equal(summarizeAssistantText('```ts\nexport const x = 1\n```', 'en'), 'Generated code snippet')
+
+  // Skips ultra-short lead-in
+  const leadIn = '好的。\n\n已为您重构通知弹窗渲染逻辑并完成全部单元测试。'
+  assert.ok(summarizeAssistantText(leadIn, 'zh', 88).startsWith('已为您重构通知弹窗'))
+
+  // Clean boundary truncation
+  const longText = '第一句已经交代了核心结论。第二句非常长用来测试在句子边界处截断而不是生硬地把一个词切成两半继续延长文本长度超过限制。'
+  const clipped = truncateText(longText, 30)
+  assert.ok(clipped.length <= 30)
+
+  // Turn end error classification
+  assert.equal(formatTurnEndError({ kind: 'completed' }, 'zh').isError, false)
+  assert.equal(formatTurnEndError({ kind: 'aborted', reason: { kind: 'user' } }, 'zh').isError, false)
+  assert.equal(formatTurnEndError({ kind: 'interrupted' }, 'zh').isError, false)
+
+  const apiErr = formatTurnEndError({ kind: 'error', error: { message: 'Rate limit exceeded\n  at fetch()', code: 'RATE_LIMIT', status: 429 } }, 'en')
+  assert.equal(apiErr.isError, true)
+  assert.ok(apiErr.message.includes('Rate limit exceeded'))
+  assert.ok(apiErr.message.includes('429'))
+  assert.ok(apiErr.message.includes('RATE_LIMIT'))
+
+  const maxTok = formatTurnEndError({ kind: 'max-tokens' }, 'zh')
+  assert.equal(maxTok.isError, true)
+  assert.ok(maxTok.message.includes('最大长度'))
+
+  const blocked = formatTurnEndError({ kind: 'blocked' }, 'en')
+  assert.equal(blocked.isError, true)
+  assert.ok(blocked.message.includes('blocked'))
+
+  const hookAbort = formatTurnEndError({ kind: 'aborted', reason: { kind: 'hook', reason: 'Budget exceeded' } }, 'en')
+  assert.equal(hookAbort.isError, true)
+  assert.ok(hookAbort.message.includes('Budget exceeded'))
+
+  assert.ok(formatAgentError({ message: 'No model configured' }, 'en').includes('No model configured'))
+})
+
+await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, and error events', async () => {
+  const listeners = new Map()
+  const listenerOpts = new Map()
+  const routes = new Map()
+  const cleanups = []
+  let autoConfigured = null
+  let persistedConfig = null
+  let failPersist = false
+  let snapshotCalls = 0
+
+  const fakeSession = {
+    id: 'sess-1',
+    header: {},
+    snapshotEvents() {
+      snapshotCalls += 1
+      return [{ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Done building plugin' }] } } }]
+    },
+  }
+  const services = {
+    settings: {
+      configure(opts) {
+        autoConfigured = opts
+        return () => { autoConfigured = 'disposed' }
+      },
+    },
+    configEditor: {
+      async edit(_entry, fn) {
+        if (failPersist) throw new Error('disk full')
+        persistedConfig = fn({})
+      },
+    },
+    sessionTitle: {
+      get() { return { title: 'Notify Dev' } },
+    },
+  }
+  const ctx = {
+    fiber: { entry: { id: 'dsh-plugin-notify' } },
+    logger: { warn() {} },
+    sessions: { get(id) { return id === 'sess-1' ? fakeSession : undefined } },
+    connection: {
+      fetch: {
+        register(def) {
+          routes.set(def.path, def)
+          return () => routes.delete(def.path)
+        },
+      },
+    },
+    get(key) { return services[key] },
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') cleanups.push(dispose)
+    },
+    on(event, fn, opts) {
+      const list = listeners.get(event) || []
+      list.push(fn)
+      listeners.set(event, list)
+      listenerOpts.set(event, opts)
+    },
+  }
+
+  apply(ctx, { volume: 55 })
+  assert.deepEqual(autoConfigured, { auto: false })
+  assert.equal(routes.has('/api/dsh-notify/config'), true)
+  assert.equal(routes.has('/api/dsh-notify/state'), true)
+  assert.equal(routes.has('/api/dsh-notify/test'), true)
+  assert.equal(routes.has('/api/dsh-notify/dismiss-all'), true)
+  assert.equal(routes.has('/api/dsh-notify/events'), true)
+
+  // Waterfall listeners MUST register with { prepend: true } so they run before dsh-api-remotes
+  assert.equal(listenerOpts.get('approval/request')?.prepend, true)
+  assert.equal(listenerOpts.get('user-questions/request')?.prepend, true)
+
+  // GET config
+  const baseUrl = 'http://' + 'localhost'
+  const getRes = await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config'))
+  const getBody = await getRes.json()
+  assert.equal(getBody.config.volume, 55)
+  assert.equal(getBody.config.persistent, true)
+
+  // POST config persists via configEditor
+  const postRes = await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config', {
+    method: 'POST',
+    body: JSON.stringify({ volume: 75, persistent: false }),
+  }))
+  const postBody = await postRes.json()
+  assert.equal(postBody.ok, true)
+  assert.equal(persistedConfig.volume, 75)
+  assert.equal(persistedConfig.persistent, false)
+
+  // Failed config persistence must NOT mutate in-memory config
+  failPersist = true
+  const failRes = await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config', {
+    method: 'POST',
+    body: JSON.stringify({ volume: 10 }),
+  }))
+  assert.equal(failRes.status, 500)
+  const afterFail = await (await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config'))).json()
+  assert.equal(afterFail.config.volume, 75)
+  failPersist = false
+
+  // Open two SSE clients to verify sound deduplication and event delivery
+  const sse1 = await routes.get('/api/dsh-notify/events').fetch(new Request(baseUrl + '/api/dsh-notify/events?clientId=c1'))
+  const sse2 = await routes.get('/api/dsh-notify/events').fetch(new Request(baseUrl + '/api/dsh-notify/events?clientId=c2'))
+  const r1 = sse1.body.getReader()
+  const r2 = sse2.body.getReader()
+  const dec = new TextDecoder()
+  async function readNextData(reader) {
+    const { value } = await reader.read()
+    const line = dec.decode(value).split('\n').find((l) => l.startsWith('data: '))
+    return JSON.parse(line.slice(6))
+  }
+  assert.equal((await readNextData(r1)).type, 'init')
+  assert.equal((await readNextData(r2)).type, 'init')
+
+  // Test error notification endpoint & single-client playSound
+  const testErrRes = await routes.get('/api/dsh-notify/test').fetch(new Request(baseUrl + '/api/dsh-notify/test', {
+    method: 'POST',
+    body: JSON.stringify({ kind: 'error' }),
+  }))
+  assert.equal((await testErrRes.json()).ok, true)
+  const ev1 = await readNextData(r1)
+  const ev2 = await readNextData(r2)
+  assert.equal(ev1.type, 'notify')
+  assert.equal(ev1.notification.kind, 'error')
+  assert.notEqual(ev1.notification.playSound, ev2.notification.playSound)
+
+  // Waterfall listeners must always delegate to next()
+  const approvalHandler = listeners.get('approval/request')[0]
+  const approvalRes = await approvalHandler({ agent: { id: 'sess-1' }, toolName: 'pwsh', reason: 'Run tests' }, async () => 'allowed-once')
+  assert.equal(approvalRes, 'allowed-once')
+  assert.equal((await readNextData(r1)).type, 'notify')
+  assert.equal((await readNextData(r1)).type, 'dismiss')
+  await readNextData(r2)
+  await readNextData(r2)
+
+  // ASK_TIMED_OUT keeps continued question notification alive until user-question-reply arrives
+  const qHandler = listeners.get('user-questions/request')[0]
+  const timedErr = Object.assign(new Error('timed out'), { code: 'ASK_TIMED_OUT' })
+  await assert.rejects(
+    () => qHandler({ agent: { id: 'sess-1' }, wait: { callId: 'call-q1', timed: true }, questions: [{ id: 'q1', question: 'Continue?' }] }, async () => { throw timedErr }),
+    (e) => e.code === 'ASK_TIMED_OUT',
+  )
+  const qNotify = await readNextData(r1)
+  assert.equal(qNotify.type, 'notify')
+  assert.equal(qNotify.notification.kind, 'question')
+  await readNextData(r2)
+
+  // Sending user-question-reply dismisses the continued question notification
+  const sessionEventHandler = listeners.get('session/event')[0]
+  sessionEventHandler(fakeSession, { type: 'user/message', data: { source: { kind: 'user-question-reply', callId: 'call-q1' } } })
+  const qDismiss = await readNextData(r1)
+  assert.equal(qDismiss.type, 'dismiss')
+  await readNextData(r2)
+
+  // Suppressed foreground session must NOT call snapshotEvents()
+  await routes.get('/api/dsh-notify/state').fetch(new Request(baseUrl + '/api/dsh-notify/state', {
+    method: 'POST',
+    body: JSON.stringify({ clientId: 'c1', activeSessionId: 'sess-1', activePanelId: null, visible: true, focused: true, settingsOpen: false }),
+  }))
+  const statusHandler = listeners.get('agent/status')[0]
+  snapshotCalls = 0
+  statusHandler({ agent: { id: 'sess-1' }, status: 'running' })
+  sessionEventHandler(fakeSession, { type: 'turn/end', seq: 10, data: { turn: 1, reason: { kind: 'completed' } } })
+  statusHandler({ agent: { id: 'sess-1' }, status: 'idle' })
+  assert.equal(snapshotCalls, 0)
+
+  await r1.cancel()
+  await r2.cancel()
+  for (const fn of cleanups) fn()
+  assert.equal(autoConfigured, 'disposed')
+  assert.equal(routes.size, 0)
+})
+
+await runTest('manifest, locales, and icon.svg validation', () => {
+  const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
+  assert.equal(pkg['name'], '@local/dsh-plugin-notify')
+  assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
+  assert.equal(pkg.exports['./icon'], './icon.svg')
+  const zh = JSON.parse(readFileSync(join(ROOT, 'locale/zh.json'), 'utf8'))
+  const en = JSON.parse(readFileSync(join(ROOT, 'locale/en.json'), 'utf8'))
+  assert.ok(zh.meta.title && zh.meta.description)
+  assert.ok(en.meta.title && en.meta.description)
+  assert.equal(zh.meta.detail, undefined)
+  assert.equal(en.meta.detail, undefined)
+  const svg = readFileSync(join(ROOT, 'icon.svg'), 'utf8')
+  assert.ok(svg.includes('viewBox="0 0 36 36"'))
+  assert.ok(!svg.includes('<script') && !svg.includes('<style') && !svg.includes('<text'))
+})
+
+console.log('ALL TESTS PASSED')
