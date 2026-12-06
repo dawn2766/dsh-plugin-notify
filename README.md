@@ -1,8 +1,12 @@
-# dsh-plugin-notify
+<div align="center">
+  <img src="icon.svg" width="72" height="72" alt="dsh-plugin-notify icon" />
+  <h1>dsh-plugin-notify</h1>
+  <p><strong>DeepSeek Harness（DSH）轻量级系统通知与提示音插件</strong></p>
+  <p>任务完成、等待审批、需要回答、异常结束四态提醒 · Windows 原生置顶弹窗 · Web Audio 分态提示音 · 零外部依赖</p>
+  <p><strong>简体中文</strong> &nbsp;|&nbsp; <a href="README.en.md">English</a></p>
+</div>
 
-**简体中文** · [English](README.en.md)
-
-DeepSeek Harness（DSH）轻量级系统通知与提示音插件。在任务完成、等待审批、需要回答或异常结束时弹出 **Windows 原生置顶弹窗** 并播放 Web Audio 分态提示音，零外部依赖，点击通知即可置顶唤醒窗口并直达对应会话。
+---
 
 ## 界面预览
 
@@ -18,7 +22,11 @@ DeepSeek Harness（DSH）轻量级系统通知与提示音插件。在任务完�
 
 与 DeepSeek Harness 原生主题令牌深度融合，提供通知行为开关、提示音音量滑块、四态实时试听测试与一键清除所有通知。
 
-[docs/screenshots/settings-notify.png]
+<div align="center">
+  <img src="docs/screenshots/settings-notify.png" width="680" alt="DeepSeek Harness 设置 > 通知 界面" />
+</div>
+
+---
 
 ## 核心特性
 
@@ -45,6 +53,8 @@ DeepSeek Harness（DSH）轻量级系统通知与提示音插件。在任务完�
 - **窗口与视图感知**：实时同步窗口焦点、页面可见性、当前会话、侧边栏面板与设置弹窗状态。仅当用户正停留在目标会话窗口时静默；即使 DSH 在前台，只要位于侧边栏标签页或设置弹窗中仍会正常提醒。
 - **子代理静默**：默认过滤后台子代理（Subagent）会话状态，避免干扰主流程。
 - **多端音效防重**：同时打开多个 DSH 窗口或浏览器标签页时，仅由主活跃端播放一次提示音。
+
+---
 
 ## 安装方式
 
@@ -74,6 +84,8 @@ git clone https://github.com/dawn2766/dsh-plugin-notify.git
 
 > 安装完成后刷新页面或重启 DeepSeek Harness，即可在 **设置 > 通知** 中查看并配置插件。
 
+---
+
 ## 配置项说明
 
 所有配置均自动持久化至当前 DSH Profile：
@@ -85,6 +97,8 @@ git clone https://github.com/dawn2766/dsh-plugin-notify.git
 | `muteSubagent` | `boolean` | `true` | 过滤后台子代理会话通知，仅提醒主会话 |
 | `persistent` | `boolean` | `true` | 通知常驻，仅在点击跳转或手动关闭后消失；关闭后 6 秒自动消失（鼠标悬停暂停计时） |
 | `volume` | `number` | `60` | 提示音音量（`0`–`100`，`0` 为静音） |
+
+---
 
 ## 目录结构
 
@@ -101,6 +115,8 @@ dsh-plugin-notify/
 │   ├── zh.json                   # 中文插件元信息
 │   └── en.json                   # 英文插件元信息
 ├── docs/
+│   ├── DETAIL.zh.md              # DSH 插件详情页（中文）
+│   ├── DETAIL.md                 # DSH 插件详情页（English）
 │   └── screenshots/              # 设置页与原生弹窗实拍截图
 ├── test/
 │   └── notify.test.mjs           # 单元测试
@@ -110,6 +126,8 @@ dsh-plugin-notify/
 ├── README.md                     # 中文文档
 └── README.en.md                  # English documentation
 ```
+
+---
 
 ## 开发与测试
 

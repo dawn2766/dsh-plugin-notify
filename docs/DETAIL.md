@@ -1,0 +1,33 @@
+## Preview
+
+### Native Windows Always-on-Top Toasts (Dark & Light Themes)
+
+Built on a 32-bit per-pixel alpha layered window with ClearType text rendering, always-on-top display (including over fullscreen video/games), color-coded status badges, multi-toast stacking, and a top summary clear bar. Click any notification to bring DeepSeek Harness to the foreground and jump straight to that session.
+
+| Dark Theme | Light Theme |
+| :---: | :---: |
+| [screenshots/toast-dark.png] | [screenshots/toast-light.png] |
+
+### Settings Page (Settings > Notifications)
+
+Styled with DeepSeek Harness native theme tokens, offering behavior toggles, a chime volume slider, live four-state preview buttons, and one-click dismissal.
+
+[screenshots/settings-notify.png]
+
+## Key Features
+
+- **Four-state alerts & distinct chimes**: Covers Completed (C5 → E5 → G5), Approval (A4 → D5), Question (E5 → B5/C6), and Error (C5 → G4), with automatic Markdown summary extraction and auto-dismissal once handled.
+- **Native Windows always-on-top overlay & fallback**: Lazy single-process host (exits after 60s idle), stacks up to 4 cards with a top **Clear all** bar, and seamlessly falls back to browser Web Notifications on non-Windows platforms.
+- **Smart foreground muting & deduplication**: Suppresses alerts only while viewing the target session (still alerts in sidebar panels or Settings), filters background subagents by default, and plays chimes only once across multiple windows.
+
+## Configuration
+
+All settings persist automatically to the active DSH profile under **Settings > Notifications**:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `enabled` | `boolean` | `true` | Master toggle for notifications |
+| `muteForegroundSession` | `boolean` | `true` | Suppress alerts when DSH is focused on the target session (still alerts in sidebar panels or Settings) |
+| `muteSubagent` | `boolean` | `true` | Filter out background subagent session alerts and notify for main sessions only |
+| `persistent` | `boolean` | `true` | Keep notifications visible until clicked or dismissed; when off, auto-dismisses after 6s (pauses on hover) |
+| `volume` | `number` | `60` | Chime volume (`0`–`100`; `0` mutes sound) |

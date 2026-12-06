@@ -1,8 +1,12 @@
-# dsh-plugin-notify
+<div align="center">
+  <img src="icon.svg" width="72" height="72" alt="dsh-plugin-notify icon" />
+  <h1>dsh-plugin-notify</h1>
+  <p><strong>Lightweight desktop notifications and sound alerts for DeepSeek Harness (DSH)</strong></p>
+  <p>Four-state alerts (Completed · Approval · Question · Error) · Native Windows always-on-top toasts · Web Audio chimes · Zero external dependencies</p>
+  <p><a href="README.md">简体中文</a> &nbsp;|&nbsp; <strong>English</strong></p>
+</div>
 
-[简体中文](README.md) · **English**
-
-A lightweight desktop notification and chime plugin for DeepSeek Harness (DSH). Pops **native Windows always-on-top toast notifications** with distinct Web Audio chimes when an agent finishes a task, waits for tool approval, asks a question, or ends with an error — with zero external dependencies and click-to-focus session navigation.
+---
 
 ## Preview
 
@@ -18,7 +22,11 @@ Built on a 32-bit per-pixel alpha layered window with ClearType text rendering, 
 
 Styled with DeepSeek Harness native theme tokens, offering behavior toggles, a chime volume slider, live four-state preview buttons, and one-click dismissal.
 
-[docs/screenshots/settings-notify.png]
+<div align="center">
+  <img src="docs/screenshots/settings-notify.png" width="680" alt="DeepSeek Harness Settings > Notifications page" />
+</div>
+
+---
 
 ## Key Features
 
@@ -45,6 +53,8 @@ Synthesized via Web Audio API with no bundled audio assets, so you can tell each
 - **Focus & view awareness**: Tracks window focus, page visibility, active session, sidebar panels, and the Settings modal. Suppresses alerts only while you are actively viewing the target session; alerts still fire if you are in a sidebar panel or Settings.
 - **Subagent muting**: Filters out background subagent sessions by default to keep noise low.
 - **Multi-window chime deduplication**: When multiple DSH windows or tabs are open, only the primary active client plays the chime once.
+
+---
 
 ## Installation
 
@@ -74,6 +84,8 @@ Then select the cloned directory in **Plugins > Add plugin**, or ask the agent t
 
 > Refresh the page or restart DeepSeek Harness after installation, then configure the plugin under **Settings > Notifications**.
 
+---
+
 ## Configuration
 
 All settings persist automatically to the active DSH profile:
@@ -85,6 +97,8 @@ All settings persist automatically to the active DSH profile:
 | `muteSubagent` | `boolean` | `true` | Filter out background subagent session alerts and notify for main sessions only |
 | `persistent` | `boolean` | `true` | Keep notifications visible until clicked or dismissed; when off, auto-dismisses after 6s (pauses on hover) |
 | `volume` | `number` | `60` | Chime volume (`0`–`100`; `0` mutes sound) |
+
+---
 
 ## Project Structure
 
@@ -101,6 +115,8 @@ dsh-plugin-notify/
 │   ├── zh.json                   # Chinese plugin metadata
 │   └── en.json                   # English plugin metadata
 ├── docs/
+│   ├── DETAIL.zh.md              # DSH Plugin Manager detail page (Chinese)
+│   ├── DETAIL.md                 # DSH Plugin Manager detail page (English)
 │   └── screenshots/              # Settings page & native toast screenshots
 ├── test/
 │   └── notify.test.mjs           # Unit tests
@@ -110,6 +126,8 @@ dsh-plugin-notify/
 ├── README.md                     # Chinese documentation
 └── README.en.md                  # English documentation
 ```
+
+---
 
 ## Development & Testing
 
