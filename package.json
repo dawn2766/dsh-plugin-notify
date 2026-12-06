@@ -1,8 +1,8 @@
 {
   "name": "@dawn2766/dsh-plugin-notify",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "type": "module",
-  "description": "Lightweight desktop notifications and sound alerts for DeepSeek Harness",
+  "description": "Lightweight desktop notifications and sound alerts for DeepSeek Harness (Windows, macOS & remote sessions)",
   "license": "MIT",
   "keywords": [
     "dsh",
@@ -11,7 +11,9 @@
     "cordis",
     "notification",
     "toast",
-    "windows"
+    "windows",
+    "macos",
+    "remote"
   ],
   "homepage": "https://github.com/dawn2766/dsh-plugin-notify#readme",
   "repository": {
@@ -26,7 +28,7 @@
   },
   "scripts": {
     "test": "node test/notify.test.mjs",
-    "check": "node --check index.js client.js lib/config.js lib/summary.js lib/win-overlay.js"
+    "check": "node --check index.js client.js lib/config.js lib/summary.js lib/win-overlay.js lib/macos-overlay.js"
   },
   "exports": {
     ".": "./index.js",
@@ -58,7 +60,8 @@
         "@deepseek-ai/dsh-client-ui-layout",
         "@deepseek-ai/dsh-client-ui-workspace",
         "@deepseek-ai/dsh-client-ui-session",
-        "@deepseek-ai/dsh-client-ui-renderer"
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-api-remotes"
       ]
     }
   }

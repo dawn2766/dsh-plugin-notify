@@ -13,6 +13,7 @@ import {
   formatAgentError,
 } from './lib/summary.js'
 import { createWinOverlay } from './lib/win-overlay.js'
+import { createMacOverlay } from './lib/macos-overlay.js'
 
 export const inject = ['connection', 'sessions', 'agents']
 
@@ -126,6 +127,8 @@ export function apply(ctx, rawConfig = {}) {
   const lastNotifiedAt = new Map()
   const pendingContinuedQuestions = new Map()
   const pendingErrorTimers = new Map()
+  const recentRemoteEvents = new Map()
+  const REMOTE_DEDUPE_TTL_MS = 4000
   const encoder = new TextEncoder()
 
   function clearErrorTimersForSession(sessionId) {
@@ -138,7 +141,7 @@ export function apply(ctx, rawConfig = {}) {
     }
   }
 
-  const overlay = createWinOverlay({
+  const overlayOptions = {
     logger: ctx.logger,
     onClick(sessionId) {
       if (sessionId) pendingContinuedQuestions.delete(sessionId)
@@ -162,7 +165,10 @@ export function apply(ctx, rawConfig = {}) {
         })
       }
     },
-  })
+  }
+  const overlay = process.platform === 'darwin'
+    ? createMacOverlay(overlayOptions)
+    : createWinOverlay(overlayOptions)
   ctx.effect(() => () => {
     for (const timer of pendingErrorTimers.values()) clearTimeout(timer)
     pendingErrorTimers.clear()
@@ -170,11 +176,39 @@ export function apply(ctx, rawConfig = {}) {
     for (const client of [...sseClients]) client.close()
   }, 'dsh-notify: overlay and sse lifecycle')
 
+  function getRemoteStatus() {
+    try {
+      const client = ctx.get('dshRemoteClient', false)
+      const status = typeof client?.status === 'function' ? client.status() : null
+      if (status && status.mode === 'remote') {
+        const target = status.target
+        const hostName = typeof target?.name === 'string' && target.name.trim()
+          ? target.name.trim()
+          : (typeof target?.deviceId === 'string' ? target.deviceId : '')
+        return { remoteMode: true, remoteHostName: hostName }
+      }
+    } catch {}
+    return { remoteMode: false, remoteHostName: '' }
+  }
+
   function capabilities() {
+    const remote = getRemoteStatus()
     return {
       nativeOverlay: overlay.supported,
       platform: process.platform,
+      remoteMode: remote.remoteMode,
+      remoteHostName: remote.remoteHostName,
     }
+  }
+
+  function isDuplicateRemoteEvent(key, now = Date.now()) {
+    for (const [k, ts] of recentRemoteEvents) {
+      if (now - ts > REMOTE_DEDUPE_TTL_MS) recentRemoteEvents.delete(k)
+    }
+    const prev = recentRemoteEvents.get(key)
+    if (prev !== undefined && now - prev <= REMOTE_DEDUPE_TTL_MS) return true
+    recentRemoteEvents.set(key, now)
+    return false
   }
 
   function pruneClientStates(now = Date.now()) {
@@ -613,6 +647,52 @@ export function apply(ctx, rawConfig = {}) {
       },
     }),
     'dsh-notify: route dismiss-all',
+  )
+
+  ctx.effect(() =>
+    ctx.connection.fetch.register({
+      path: '/api/dsh-notify/remote-event',
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        if (!getRemoteStatus().remoteMode) {
+          return jsonResponse({ ok: true, ignored: 'local-mode' })
+        }
+        let body
+        try {
+          body = await request.json()
+        } catch {
+          return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400)
+        }
+        const action = body?.action === 'dismiss' ? 'dismiss' : 'notify'
+        const sessionId = typeof body?.sessionId === 'string' ? body.sessionId.trim() : ''
+        if (sessionId && ctx.sessions.get(sessionId)) {
+          return jsonResponse({ ok: true, ignored: 'local-session' })
+        }
+        const kind = VALID_TEST_KINDS.has(body?.kind) ? body.kind : 'completed'
+        const rawKey = typeof body?.eventKey === 'string' && body.eventKey.trim()
+          ? body.eventKey.trim()
+          : `${sessionId}:${kind}:${typeof body?.body === 'string' ? body.body.slice(0, 64) : ''}`
+        if (isDuplicateRemoteEvent(`${action}:${rawKey}`)) {
+          return jsonResponse({ ok: true, deduped: true })
+        }
+        if (action === 'dismiss') {
+          if (sessionId) dismissSessionNotification(sessionId)
+          return jsonResponse({ ok: true })
+        }
+        const title = typeof body?.title === 'string' ? body.title.trim() : ''
+        const message = typeof body?.body === 'string' ? body.body.trim() : ''
+        const notified = emitNotification({
+          kind,
+          sessionId,
+          title,
+          body: message,
+          isSubagent: Boolean(body?.isSubagent),
+        })
+        return jsonResponse({ ok: true, notified })
+      },
+    }),
+    'dsh-notify: route remote-event',
   )
 
   ctx.effect(() =>

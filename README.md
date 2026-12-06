@@ -2,7 +2,7 @@
   <img src="icon.svg" width="72" height="72" alt="dsh-plugin-notify icon" />
   <h1>dsh-plugin-notify</h1>
   <p><strong>DeepSeek Harness（DSH）轻量级系统通知与提示音插件</strong></p>
-  <p>任务完成、等待审批、需要回答、异常结束四态提醒 · Windows 原生置顶弹窗 · Web Audio 分态提示音 · 零外部依赖</p>
+  <p>四态事件提醒 · Windows / macOS 原生通知 · ds-harness-remote 远程会话本地提醒 · Web Audio 分态提示音 · 零外部依赖</p>
   <p><strong>简体中文</strong> &nbsp;|&nbsp; <a href="README.en.md">English</a></p>
 </div>
 
@@ -41,14 +41,18 @@
 | **需要回答** | 蓝色 · 需要回答 | 完整兼容 `ask_user_question` 前台倒计时与 `ASK_TIMED_OUT` 挂起态 | 轻快双音上滑（E5 → B5/C6） | 回复问题、点击跳转或手动关闭 |
 | **异常结束** | 红色 · 异常结束 | 覆盖模型异常（`error`）、长度截断（`max-tokens`）、策略拦截（`blocked`）、钩子中止与 `agent/error` | 柔和下行提醒音（C5 → G4） | 点击跳转、手动关闭或重新发起对话 |
 
-### 2. Windows 原生置顶与跨平台兜底
+### 2. Windows / macOS 原生通知与跨平台兜底
 
-- **单进程懒启动**：仅在需要弹窗时拉起轻量原生宿主进程，空闲 60 秒自动退出，不常驻占用内存。
-- **高清晰度渲染**：32 位逐像素 Alpha 分层窗口 + ClearType 次像素文本渲染、抗锯齿圆角、1px 像素对齐发丝边框、自动识别 DeepSeek Harness 应用图标。
-- **多通知堆叠管理**：同屏最多展示 4 条通知，达到 2 条及以上时自动显示顶部汇总栏（显示总条数/折叠条数与「全部清除」按钮）。
-- **跨平台自动降级**：非 Windows 平台或原生宿主不可用时，无缝降级为浏览器 Web Notification。
+- **Windows 原生置顶弹窗**：单进程懒启动（空闲 60 秒自动退出），32 位逐像素 Alpha 分层窗口 + ClearType 次像素渲染、1px 发丝边框、自动识别应用图标，同屏最多堆叠 4 条并带顶部汇总清除栏。
+- **macOS 原生系统通知**：零外部依赖；检测到 `terminal-notifier` 时优先使用（支持按会话分组替换、清除与点击回调），未安装时自动使用系统内置 `osascript` 发送通知；原生通道均静音发送，由 Web Audio 统一播放提示音避免重复响铃。
+- **跨平台自动降级**：Linux、无 GUI 环境或原生通道不可用时，无缝降级为浏览器 Web Notification。
 
-### 3. 精确前台免打扰与多端防重
+### 3. ds-harness-remote 远程会话本地提醒
+
+- **零远程侵入**：仅需在本机安装 `dsh-plugin-notify`，通过 `ds-harness-remote` 连接远程主机（或远程虚拟后端）时，**无需远程主机安装本插件**即可在本机弹出远程会话的完成、审批、提问与异常通知。
+- **完整复用本地能力**：自动继承本机原生通知（Windows/macOS）、分态提示音、前台会话免打扰、子代理过滤、多标签页去重与点击聚焦远程会话。
+
+### 4. 精确前台免打扰与多端防重
 
 - **窗口与视图感知**：实时同步窗口焦点、页面可见性、当前会话、侧边栏面板与设置弹窗状态。仅当用户正停留在目标会话窗口时静默；即使 DSH 在前台，只要位于侧边栏标签页或设置弹窗中仍会正常提醒。
 - **子代理静默**：默认过滤后台子代理（Subagent）会话状态，避免干扰主流程。
@@ -108,7 +112,8 @@ dsh-plugin-notify/
 │   ├── config.js                 # 配置归一化、子代理识别与前台免打扰判定
 │   ├── summary.js                # 长响应 Markdown 清洗、智能摘要与异常结束格式化
 │   ├── win-overlay.js            # Windows 原生通知子进程管理器（NDJSON 通信与降级）
-│   └── win-toast-host.ps1        # Windows 分层窗口通知宿主（ClearType 渲染、堆叠、窗口激活）
+│   ├── win-toast-host.ps1        # Windows 分层窗口通知宿主（ClearType 渲染、堆叠、窗口激活）
+│   └── macos-overlay.js          # macOS 原生通知适配器（terminal-notifier / osascript 与降级）
 ├── locale/
 │   ├── zh.json                   # 中文插件元信息
 │   └── en.json                   # 英文插件元信息

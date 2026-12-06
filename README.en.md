@@ -2,7 +2,7 @@
   <img src="icon.svg" width="72" height="72" alt="dsh-plugin-notify icon" />
   <h1>dsh-plugin-notify</h1>
   <p><strong>Lightweight desktop notifications and sound alerts for DeepSeek Harness (DSH)</strong></p>
-  <p>Four-state alerts (Completed · Approval · Question · Error) · Native Windows always-on-top toasts · Web Audio chimes · Zero external dependencies</p>
+  <p>Four-state alerts · Native Windows &amp; macOS notifications · Local alerts for ds-harness-remote · Web Audio chimes · Zero external dependencies</p>
   <p><a href="README.md">简体中文</a> &nbsp;|&nbsp; <strong>English</strong></p>
 </div>
 
@@ -41,14 +41,18 @@ Synthesized via Web Audio API with no bundled audio assets, so you can tell each
 | **Question** | Blue · Input needed | Supports both `ask_user_question` active countdown and `ASK_TIMED_OUT` suspended state | Crisp rising pair (E5 → B5/C6) | Answering, clicking, or manually closing |
 | **Error** | Red · Error | Covers model errors (`error`), length truncation (`max-tokens`), policy blocks (`blocked`), hook aborts, and `agent/error` | Gentle descending tone (C5 → G4) | Click, manual close, or starting a new turn |
 
-### 2. Native Windows Always-on-Top Overlay & Cross-Platform Fallback
+### 2. Native Windows & macOS Notifications with Cross-Platform Fallback
 
-- **Lazy single-process host**: Spawns a lightweight native host only when needed and exits automatically after 60 seconds of idle time.
-- **Crisp rendering**: 32-bit per-pixel alpha layered window + ClearType subpixel text rendering, anti-aliased rounded corners, 1px pixel-aligned hairline border, and automatic DeepSeek Harness app icon detection.
-- **Stacked notification management**: Displays up to 4 cards at once and adds a summary bar with a **Clear all** button when 2 or more notifications are active.
-- **Automatic cross-platform fallback**: Seamlessly falls back to browser Web Notifications on non-Windows platforms or if the native host is unavailable.
+- **Native Windows always-on-top overlay**: Lazy single-process host (exits after 60s idle), 32-bit per-pixel alpha layered window + ClearType rendering, 1px hairline border, automatic app icon detection, stacking up to 4 cards with a **Clear all** bar.
+- **Native macOS notifications**: Zero external dependencies; automatically uses `terminal-notifier` when installed (supporting per-session group replacement, dismissal, and click callbacks) or falls back to built-in `osascript` without duplicate system sounds.
+- **Automatic cross-platform fallback**: Seamlessly falls back to browser Web Notifications on Linux, headless environments, or if native delivery fails.
 
-### 3. Smart Foreground Muting & Multi-Tab Deduplication
+### 3. Local Alerts for `ds-harness-remote` Sessions
+
+- **Zero remote setup**: With `dsh-plugin-notify` installed only on your local machine, connecting to a remote host (or virtual backend) via `ds-harness-remote` automatically delivers Completed, Approval, Question, and Error notifications locally—**no plugin installation required on the remote host**.
+- **Full feature reuse**: Inherits your local native overlay (Windows/macOS), Web Audio chimes, foreground-session muting, subagent filtering, multi-tab deduplication, and click-to-focus on the remote session.
+
+### 4. Smart Foreground Muting & Multi-Tab Deduplication
 
 - **Focus & view awareness**: Tracks window focus, page visibility, active session, sidebar panels, and the Settings modal. Suppresses alerts only while you are actively viewing the target session; alerts still fire if you are in a sidebar panel or Settings.
 - **Subagent muting**: Filters out background subagent sessions by default to keep noise low.
@@ -108,7 +112,8 @@ dsh-plugin-notify/
 │   ├── config.js                 # Config normalization, subagent detection, foreground muting logic
 │   ├── summary.js                # Markdown stripping, smart summaries, and error formatting
 │   ├── win-overlay.js            # Native Windows host process manager (NDJSON IPC & fallback)
-│   └── win-toast-host.ps1        # Layered-window toast host (ClearType, stacking, window activation)
+│   ├── win-toast-host.ps1        # Layered-window toast host (ClearType, stacking, window activation)
+│   └── macos-overlay.js          # Native macOS adapter (terminal-notifier / osascript & fallback)
 ├── locale/
 │   ├── zh.json                   # Chinese plugin metadata
 │   └── en.json                   # English plugin metadata

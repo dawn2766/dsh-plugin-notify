@@ -37,7 +37,9 @@ window.__ModuleLoader__.load({
         'test.error': '异常结束',
         'test.dismissAll': '清除所有通知',
         'status.native': '当前使用 Windows 原生置顶通知',
+        'status.native.darwin': '当前使用 macOS 原生系统通知',
         'status.web': '当前使用浏览器通知兜底',
+        'status.remote': '已启用远程会话本地提醒',
         'error.load': '无法读取通知配置，请稍后重试',
         'error.save': '保存失败，请重试',
         'error.test': '发送测试通知失败，请重试',
@@ -69,7 +71,9 @@ window.__ModuleLoader__.load({
         'test.error': 'Error',
         'test.dismissAll': 'Dismiss all',
         'status.native': 'Using native Windows always-on-top notifications',
+        'status.native.darwin': 'Using native macOS system notifications',
         'status.web': 'Using browser Web Notifications fallback',
+        'status.remote': 'Remote session forwarding active',
         'error.load': 'Could not load notification settings.',
         'error.save': 'Could not save settings. Please try again.',
         'error.test': 'Could not send test notification.',
@@ -373,8 +377,17 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const capabilityText = snapshot.capabilities
-          ? (snapshot.capabilities.nativeOverlay ? t('status.native') : t('status.web'))
+        const caps = snapshot.capabilities
+        const baseCapText = caps
+          ? (caps.nativeOverlay
+            ? (caps.platform === 'darwin' ? t('status.native.darwin') : t('status.native'))
+            : t('status.web'))
+          : null
+        const remoteCapText = caps && caps.remoteMode
+          ? (caps.remoteHostName ? t('status.remote') + ' (' + caps.remoteHostName + ')' : t('status.remote'))
+          : null
+        const capabilityText = baseCapText
+          ? (remoteCapText ? baseCapText + ' · ' + remoteCapText : baseCapText)
           : null
 
         return h(
@@ -814,6 +827,183 @@ window.__ModuleLoader__.load({
         }
       }, 'dsh-notify: sse')
 
+      function getSessionMeta(sessionId) {
+        const list = ctx.sessions.list.getSnapshot()
+        const row = list && list.byId ? list.byId[sessionId] : null
+        const title = (row && (row.displayTitle || row.title)) || ''
+        const isSubagent = Boolean(
+          row && (row.origin === 'subagent' || (typeof row.parentId === 'string' && row.parentId.length > 0))
+        )
+        return { title, isSubagent }
+      }
+
+      function resolveClientDisplayReason(req) {
+        const localeSnap = ctx.locale.getSnapshot()
+        const loc = localeSnap && typeof localeSnap.active === 'string' && localeSnap.active.toLowerCase().startsWith('en') ? 'en' : 'zh'
+        const dr = req && req.displayReason
+        if (dr && typeof dr === 'object') {
+          if (typeof dr[loc] === 'string' && dr[loc].trim()) return dr[loc].trim()
+          if (typeof dr.zh === 'string' && dr.zh.trim()) return dr.zh.trim()
+          if (typeof dr.en === 'string' && dr.en.trim()) return dr.en.trim()
+        }
+        if (typeof req?.reason === 'string' && req.reason.trim()) return req.reason.trim()
+        return ''
+      }
+
+      function postRemoteEvent(payload) {
+        fetch(API_BASE + '/remote-event', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          keepalive: true,
+        }).catch(() => {})
+      }
+
+      ctx.effect(() => {
+        const uiSession = ctx.uiSession || (typeof ctx.get === 'function' ? ctx.get('uiSession') : null)
+        const remote = ctx.remote || (typeof ctx.get === 'function' ? ctx.get('remote') : null)
+        if (!uiSession || !uiSession.sessionStatus) return undefined
+
+        let stopBridge = null
+
+        function startBridge() {
+          if (stopBridge) return
+          const prevStatus = new Map()
+          const recentErrors = new Map()
+
+          // Seed initial snapshot so page reload in remote mode does not replay existing sessions
+          const initialSnap = uiSession.sessionStatus.getSnapshot()
+          if (initialSnap && typeof initialSnap.forEach === 'function') {
+            initialSnap.forEach((st, sid) => {
+              prevStatus.set(sid, {
+                running: st ? st.running : undefined,
+                interactionKey: st && st.pendingInteraction && typeof st.pendingInteraction.key === 'string'
+                  ? st.pendingInteraction.key
+                  : '',
+              })
+            })
+          }
+
+          const offStatus = uiSession.sessionStatus.subscribe(() => {
+            const snap = uiSession.sessionStatus.getSnapshot()
+            if (!snap || typeof snap.forEach !== 'function') return
+            const seen = new Set()
+            snap.forEach((st, sessionId) => {
+              seen.add(sessionId)
+              const prev = prevStatus.get(sessionId)
+              const nextRunning = st ? st.running : undefined
+              const nextInteraction = st ? st.pendingInteraction : undefined
+              const nextKey = nextInteraction && typeof nextInteraction.key === 'string' ? nextInteraction.key : ''
+
+              if (nextInteraction && nextKey && nextKey !== (prev ? prev.interactionKey : '')) {
+                let kind = 'question'
+                let body = ''
+                if (nextInteraction.kind === 'approval') {
+                  kind = 'approval'
+                  const toolPart = nextInteraction.toolName ? '[' + nextInteraction.toolName + '] ' : ''
+                  const reason = resolveClientDisplayReason(nextInteraction)
+                  body = reason ? toolPart + reason : toolPart
+                } else {
+                  const questions = Array.isArray(nextInteraction.questions) ? nextInteraction.questions : []
+                  const isApprovalIntent = questions.some((q) => q && q.intent && q.intent.kind === 'approval')
+                  kind = isApprovalIntent ? 'approval' : 'question'
+                  const first = questions[0]
+                  body = first ? [first.header, first.question].filter(Boolean).join(': ') : ''
+                }
+                const meta = getSessionMeta(sessionId)
+                postRemoteEvent({
+                  action: 'notify',
+                  eventKey: 'interaction:' + sessionId + ':' + nextKey,
+                  kind,
+                  sessionId,
+                  title: meta.title,
+                  body,
+                  isSubagent: meta.isSubagent,
+                })
+              } else if (!nextKey && prev && prev.interactionKey) {
+                postRemoteEvent({
+                  action: 'dismiss',
+                  eventKey: 'dismiss:' + sessionId + ':' + prev.interactionKey,
+                  sessionId,
+                })
+              }
+
+              if (prev && prev.running === true && nextRunning === false) {
+                const hadRecentError = Date.now() - (recentErrors.get(sessionId) || 0) < 2000
+                if (!nextKey && !hadRecentError) {
+                  const meta = getSessionMeta(sessionId)
+                  postRemoteEvent({
+                    action: 'notify',
+                    eventKey: 'completed:' + sessionId + ':' + Math.floor(Date.now() / 2000),
+                    kind: 'completed',
+                    sessionId,
+                    title: meta.title,
+                    body: '',
+                    isSubagent: meta.isSubagent,
+                  })
+                }
+              }
+
+              prevStatus.set(sessionId, { running: nextRunning, interactionKey: nextKey })
+            })
+
+            for (const [sessionId, prev] of prevStatus) {
+              if (seen.has(sessionId)) continue
+              prevStatus.delete(sessionId)
+              recentErrors.delete(sessionId)
+              if (prev && prev.interactionKey) {
+                postRemoteEvent({
+                  action: 'dismiss',
+                  eventKey: 'dismiss:' + sessionId + ':' + prev.interactionKey,
+                  sessionId,
+                })
+              }
+            }
+          })
+
+          const offError = remote && typeof remote.$on === 'function'
+            ? remote.$on('api-session/error', (sessionId, message) => {
+                if (!sessionId) return
+                recentErrors.set(sessionId, Date.now())
+                const meta = getSessionMeta(sessionId)
+                const msg = typeof message === 'string' ? message : ''
+                postRemoteEvent({
+                  action: 'notify',
+                  eventKey: 'error:' + sessionId + ':' + msg.slice(0, 48),
+                  kind: 'error',
+                  sessionId,
+                  title: meta.title,
+                  body: msg,
+                  isSubagent: meta.isSubagent,
+                })
+              })
+            : null
+
+          stopBridge = () => {
+            stopBridge = null
+            offStatus()
+            if (typeof offError === 'function') offError()
+            prevStatus.clear()
+            recentErrors.clear()
+          }
+        }
+
+        function syncRemoteBridge(state) {
+          if (state.capabilities && state.capabilities.remoteMode) {
+            startBridge()
+          } else if (stopBridge) {
+            stopBridge()
+          }
+        }
+
+        syncRemoteBridge(store.get())
+        const offStore = store.subscribe(syncRemoteBridge)
+        return () => {
+          offStore()
+          if (stopBridge) stopBridge()
+        }
+      }, 'dsh-notify: remote session bridge')
+
       const actions = {
         async saveConfig(patch) {
           const data = await requestJson('/config', {
@@ -868,7 +1058,7 @@ window.__ModuleLoader__.load({
 
     return {
       name: '@dawn2766/dsh-plugin-notify',
-      inject: ['slots', 'locale', 'layout', 'sessions', 'uiWorkspace'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'uiWorkspace', 'uiSession', 'remote'],
       apply,
     }
   },

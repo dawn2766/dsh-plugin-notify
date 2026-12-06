@@ -17,7 +17,8 @@ Styled with DeepSeek Harness native theme tokens, offering behavior toggles, a c
 ## Key Features
 
 - **Four-state alerts & distinct chimes**: Covers Completed (C5 → E5 → G5), Approval (A4 → D5), Question (E5 → B5/C6), and Error (C5 → G4), with automatic Markdown summary extraction and auto-dismissal once handled.
-- **Native Windows always-on-top overlay & fallback**: Lazy single-process host (exits after 60s idle), stacks up to 4 cards with a top **Clear all** bar, and seamlessly falls back to browser Web Notifications on non-Windows platforms.
+- **Native Windows & macOS notifications with fallback**: Windows uses a lazy single-process always-on-top layered overlay (60s idle exit, stacks up to 4 cards); macOS uses `terminal-notifier` when available (with group replace/dismiss) or built-in `osascript`; seamlessly falls back to browser Web Notifications elsewhere.
+- **Local alerts for `ds-harness-remote` sessions**: Install only on your local machine to receive local desktop notifications for remote sessions without installing the plugin on the remote host, preserving chimes, foreground muting, deduplication, and click-to-focus.
 - **Smart foreground muting & deduplication**: Suppresses alerts only while viewing the target session (still alerts in sidebar panels or Settings), filters background subagents by default, and plays chimes only once across multiple windows.
 
 ## Configuration

@@ -16,6 +16,8 @@ import {
   formatTurnEndError,
   formatAgentError,
 } from '../lib/summary.js'
+import { EventEmitter } from 'node:events'
+import { createMacOverlay } from '../lib/macos-overlay.js'
 import { apply } from '../index.js'
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '..')
@@ -321,6 +323,242 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
   for (const fn of cleanups) fn()
   assert.equal(autoConfigured, 'disposed')
   assert.equal(routes.size, 0)
+})
+
+await runTest('macOS overlay: non-darwin, terminal-notifier, osascript fallback, error fallback, dispose', () => {
+  // Non-macOS platform is disabled
+  const nonMac = createMacOverlay({ platform: 'linux' })
+  assert.equal(nonMac.supported, false)
+  assert.equal(nonMac.show({ id: '1', title: 'T', body: 'B' }), false)
+
+  // Helper to create fake spawned ChildProcess
+  function makeFakeProc() {
+    const proc = new EventEmitter()
+    proc.stdout = new EventEmitter()
+    proc.stdout.setEncoding = () => {}
+    proc.stderr = new EventEmitter()
+    proc.stderr.setEncoding = () => {}
+    proc.killed = false
+    proc.kill = () => { proc.killed = true }
+    return proc
+  }
+
+  // terminal-notifier path: show, leading-dash escape, click/dismiss stdout, dismiss/dismissAll
+  const spawnCalls = []
+  const execCalls = []
+  const clicked = []
+  const dismissed = []
+  const macTn = createMacOverlay({
+    platform: 'darwin',
+    whichTerminalNotifier: () => '/opt/homebrew/bin/terminal-notifier',
+    onClick: (sid) => clicked.push(sid),
+    onDismiss: (sid) => dismissed.push(sid),
+    spawnImpl(bin, args) {
+      const proc = makeFakeProc()
+      spawnCalls.push({ bin, args, proc })
+      return proc
+    },
+    execFileImpl(bin, args, _opts, cb) {
+      execCalls.push({ bin, args })
+      cb(null, '', '')
+      return makeFakeProc()
+    },
+  })
+  assert.equal(macTn.supported, true)
+  assert.equal(macTn.show({
+    id: 'n1',
+    sessionId: 'sess-mac',
+    badge: '任务完成',
+    title: '-Leading Dash',
+    body: 'Line1\nLine2',
+  }), true)
+  assert.equal(spawnCalls.length, 1)
+  assert.equal(spawnCalls[0].bin, '/opt/homebrew/bin/terminal-notifier')
+  assert.ok(spawnCalls[0].args.includes('\\-Leading Dash'))
+  assert.ok(spawnCalls[0].args.includes('dsh-notify:sess-mac'))
+  assert.ok(!spawnCalls[0].args.includes('-sound'))
+  spawnCalls[0].proc.stdout.emit('data', '@CONTENTCLICKED\n')
+  spawnCalls[0].proc.emit('close', 0)
+  assert.deepEqual(clicked, ['sess-mac'])
+
+  assert.equal(macTn.dismiss('sess-mac'), true)
+  assert.equal(macTn.dismissAll(), true)
+  assert.deepEqual(execCalls[0].args, ['-remove', 'dsh-notify:sess-mac'])
+  assert.deepEqual(execCalls[1].args, ['-remove', 'ALL'])
+
+  // osascript fallback when terminal-notifier is unavailable + failure fallback
+  const osaCalls = []
+  const fallbacks = []
+  const macOsa = createMacOverlay({
+    platform: 'darwin',
+    whichTerminalNotifier: () => null,
+    onFallback: (list) => fallbacks.push(...list),
+    logger: { warn() {} },
+    spawnImpl(bin, args) {
+      const proc = makeFakeProc()
+      osaCalls.push({ bin, args, proc })
+      return proc
+    },
+  })
+  assert.equal(macOsa.supported, true)
+  const n2 = { id: 'n2', sessionId: 's2', badge: 'Completed', title: 'Say "hi"', body: 'Done\nnow' }
+  assert.equal(macOsa.show(n2), true)
+  assert.equal(osaCalls[0].bin, '/usr/bin/osascript')
+  assert.equal(osaCalls[0].args[2], '--')
+  assert.equal(osaCalls[0].args[3], 'Done now')
+  assert.equal(osaCalls[0].args[4], 'Say "hi"')
+  assert.equal(osaCalls[0].args[5], 'Completed')
+  assert.equal(macOsa.dismiss('s2'), false)
+  assert.equal(macOsa.dismissAll(), false)
+
+  // Non-zero exit triggers web fallback and disables native overlay
+  osaCalls[0].proc.stderr.emit('data', 'No user interaction allowed')
+  osaCalls[0].proc.emit('close', 1)
+  assert.equal(macOsa.supported, false)
+  assert.equal(fallbacks.length, 1)
+  assert.equal(fallbacks[0].id, 'n2')
+
+  // dispose kills active processes and blocks future show
+  const dispCalls = []
+  const macDisp = createMacOverlay({
+    platform: 'darwin',
+    whichTerminalNotifier: () => null,
+    spawnImpl(bin, args) {
+      const proc = makeFakeProc()
+      dispCalls.push(proc)
+      return proc
+    },
+  })
+  macDisp.show({ id: 'n3', title: 'T', body: 'B' })
+  macDisp.dispose()
+  assert.equal(dispCalls[0].killed, true)
+  assert.equal(macDisp.supported, false)
+  assert.equal(macDisp.show({ id: 'n4', title: 'T', body: 'B' }), false)
+})
+
+await runTest('ds-harness-remote local forwarding route: mode guard, dedupe, local-session guard, dismiss', async () => {
+  const routes = new Map()
+  const cleanups = []
+  let remoteMode = false
+  const localSession = { id: 'local-1', header: {} }
+  const services = {
+    dshRemoteClient: {
+      status() {
+        return remoteMode
+          ? { mode: 'remote', target: { deviceId: 'dev-1', name: 'GPU-Box' } }
+          : { mode: 'local' }
+      },
+    },
+  }
+  const ctx = {
+    fiber: { entry: { id: 'dsh-plugin-notify' } },
+    logger: { warn() {} },
+    sessions: { get(id) { return id === 'local-1' ? localSession : undefined } },
+    connection: {
+      fetch: {
+        register(def) {
+          routes.set(def.path, def)
+          return () => routes.delete(def.path)
+        },
+      },
+    },
+    get(key) { return services[key] },
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') cleanups.push(dispose)
+    },
+    on() {},
+  }
+
+  apply(ctx, { volume: 50 })
+  const baseUrl = 'http://' + 'localhost'
+
+  // Local mode: capabilities.remoteMode is false and /remote-event is ignored
+  const localCfg = await (await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config'))).json()
+  assert.equal(localCfg.capabilities.remoteMode, false)
+  const ignoredLocal = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'notify', kind: 'completed', sessionId: 'rem-1', title: 'Remote Task' }),
+  }))).json()
+  assert.equal(ignoredLocal.ignored, 'local-mode')
+
+  // Switch to remote mode
+  remoteMode = true
+  const remoteCfg = await (await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config'))).json()
+  assert.equal(remoteCfg.capabilities.remoteMode, true)
+  assert.equal(remoteCfg.capabilities.remoteHostName, 'GPU-Box')
+
+  // Open SSE client to observe forwarded notifications
+  const sse = await routes.get('/api/dsh-notify/events').fetch(new Request(baseUrl + '/api/dsh-notify/events?clientId=rc1'))
+  const reader = sse.body.getReader()
+  const dec = new TextDecoder()
+  async function readNext() {
+    const { value } = await reader.read()
+    const line = dec.decode(value).split('\n').find((l) => l.startsWith('data: '))
+    return JSON.parse(line.slice(6))
+  }
+  const initEv = await readNext()
+  assert.equal(initEv.capabilities.remoteMode, true)
+
+  // Forwarded remote approval notification
+  const notifyRes = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'notify',
+      eventKey: 'interaction:rem-1:k1',
+      kind: 'approval',
+      sessionId: 'rem-1',
+      title: 'Remote Build',
+      body: '[bash] Run deploy',
+      isSubagent: false,
+    }),
+  }))).json()
+  assert.equal(notifyRes.ok, true)
+  assert.equal(notifyRes.notified, true)
+  const pushed = await readNext()
+  assert.equal(pushed.type, 'notify')
+  assert.equal(pushed.notification.kind, 'approval')
+  assert.equal(pushed.notification.sessionId, 'rem-1')
+  assert.equal(pushed.notification.title, 'Remote Build')
+
+  // Duplicate eventKey within TTL is deduped
+  const dupRes = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'notify',
+      eventKey: 'interaction:rem-1:k1',
+      kind: 'approval',
+      sessionId: 'rem-1',
+    }),
+  }))).json()
+  assert.equal(dupRes.deduped, true)
+
+  // Local session id is ignored even in remote mode
+  const localSessRes = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'notify', eventKey: 'local-dup', kind: 'completed', sessionId: 'local-1' }),
+  }))).json()
+  assert.equal(localSessRes.ignored, 'local-session')
+
+  // Subagent remote session is suppressed by default muteSubagent
+  const subRes = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'notify', eventKey: 'sub-1', kind: 'completed', sessionId: 'rem-sub', isSubagent: true }),
+  }))).json()
+  assert.equal(subRes.notified, false)
+
+  // Dismiss forwards dismiss event
+  const disRes = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'dismiss', eventKey: 'dismiss:rem-1:k1', sessionId: 'rem-1' }),
+  }))).json()
+  assert.equal(disRes.ok, true)
+  const disEv = await readNext()
+  assert.equal(disEv.type, 'dismiss')
+  assert.equal(disEv.sessionId, 'rem-1')
+
+  await reader.cancel()
+  for (const fn of cleanups) fn()
 })
 
 await runTest('manifest, locales, and icon.svg validation', () => {
