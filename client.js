@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-  id: '@local/dsh-plugin-notify',
+  id: '@dawn2766/dsh-plugin-notify',
   factory(require) {
     const React = require('react')
     const { createElement: h, useEffect, useRef, useState } = React
@@ -867,7 +867,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      name: '@local/dsh-plugin-notify',
+      name: '@dawn2766/dsh-plugin-notify',
       inject: ['slots', 'locale', 'layout', 'sessions', 'uiWorkspace'],
       apply,
     }

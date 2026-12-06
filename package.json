@@ -1,9 +1,33 @@
 {
-  "name": "@local/dsh-plugin-notify",
+  "name": "@dawn2766/dsh-plugin-notify",
   "version": "1.0.0",
-  "private": true,
   "type": "module",
   "description": "Lightweight desktop notifications and sound alerts for DeepSeek Harness",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "cordis",
+    "notification",
+    "toast",
+    "windows"
+  ],
+  "homepage": "https://github.com/dawn2766/dsh-plugin-notify#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dawn2766/dsh-plugin-notify.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dawn2766/dsh-plugin-notify/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "test": "node test/notify.test.mjs",
+    "check": "node --check index.js client.js lib/config.js lib/summary.js lib/win-overlay.js"
+  },
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",
@@ -17,7 +41,8 @@
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
-    "README.md"
+    "README.md",
+    "docs/screenshots"
   ],
   "dsh": {
     "bundle": {

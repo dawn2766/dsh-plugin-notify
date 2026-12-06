@@ -325,7 +325,7 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
 
 await runTest('manifest, locales, and icon.svg validation', () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'))
-  assert.equal(pkg['name'], '@local/dsh-plugin-notify')
+  assert.equal(pkg['name'], '@dawn2766/dsh-plugin-notify')
   assert.equal(pkg.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(pkg.exports['./icon'], './icon.svg')
   const zh = JSON.parse(readFileSync(join(ROOT, 'locale/zh.json'), 'utf8'))
