@@ -3,6 +3,7 @@ import {
   CLIENT_STATE_TTL_MS,
   normalizeConfig,
   isSubagentSession,
+  isUngroupedSession,
   shouldSuppressNotification,
   pickClientContext,
 } from './lib/config.js'
@@ -263,13 +264,18 @@ export function apply(ctx, rawConfig = {}) {
     return fallback
   }
 
-  function emitNotification({ kind, sessionId, title, body, getBody, force = false, isSubagent = false }) {
+  function isSessionUngrouped(sessionId, session) {
+    return isUngroupedSession(sessionId, ctx.get('workspaceRegistry'), session, ctx.sessions)
+  }
+
+  function emitNotification({ kind, sessionId, title, body, getBody, force = false, isSubagent = false, isUngrouped = false }) {
     const now = Date.now()
     pruneClientStates(now)
     if (
       shouldSuppressNotification({
         config,
         isSubagent,
+        isUngrouped,
         sessionId,
         clientStates,
         now,
@@ -389,6 +395,7 @@ export function apply(ctx, rawConfig = {}) {
     const { locale } = pickClientContext(clientStates)
     const title = sessionTitleOf(session, locale)
     const isSubagent = isSubagentSession(session)
+    const isUngrouped = isSessionUngrouped(sessionId, session)
 
     const errInfo = formatTurnEndError(turnEnd.reason, locale)
     if (errInfo.isError) {
@@ -398,6 +405,7 @@ export function apply(ctx, rawConfig = {}) {
         title,
         body: errInfo.message || COPY[locale].errorFallback,
         isSubagent,
+        isUngrouped,
       })
       return
     }
@@ -412,6 +420,7 @@ export function apply(ctx, rawConfig = {}) {
       title,
       getBody: (loc) => extractLastAssistantSnippet(session, loc),
       isSubagent,
+      isUngrouped,
     })
   })
 
@@ -437,6 +446,7 @@ export function apply(ctx, rawConfig = {}) {
         title: sessionTitleOf(session, locale),
         body: formatAgentError(error, locale) || COPY[locale].errorFallback,
         isSubagent: isSubagentSession(session),
+        isUngrouped: isSessionUngrouped(sessionId, session),
       })
     }, 400)
     timer.unref?.()
@@ -464,6 +474,7 @@ export function apply(ctx, rawConfig = {}) {
         title: sessionTitleOf(session, locale),
         body,
         isSubagent: isSubagentSession(session),
+        isUngrouped: isSessionUngrouped(sessionId, session),
       })
 
       const onAbort = () => {
@@ -500,6 +511,7 @@ export function apply(ctx, rawConfig = {}) {
         title: sessionTitleOf(session, locale),
         body: summary || COPY[locale][`${kind}Fallback`],
         isSubagent: isSubagentSession(session),
+        isUngrouped: isSessionUngrouped(sessionId, session),
       })
 
       let keepForContinued = false
@@ -688,6 +700,7 @@ export function apply(ctx, rawConfig = {}) {
           title,
           body: message,
           isSubagent: Boolean(body?.isSubagent),
+          isUngrouped: Boolean(body?.isUngrouped),
         })
         return jsonResponse({ ok: true, notified })
       },

@@ -7,6 +7,7 @@ import {
   CLIENT_STATE_TTL_MS,
   normalizeConfig,
   isSubagentSession,
+  isUngroupedSession,
   shouldSuppressNotification,
   pickClientContext,
 } from '../lib/config.js'
@@ -34,16 +35,18 @@ await runTest('defaults and normalizeConfig', () => {
     enabled: true,
     muteForegroundSession: true,
     muteSubagent: true,
+    muteUngrouped: false,
     persistent: true,
     volume: 60,
   })
   assert.equal(normalizeConfig({ volume: 150 }).volume, 100)
   assert.equal(normalizeConfig({ volume: -20 }).volume, 0)
   assert.equal(normalizeConfig({ volume: 'bad' }).volume, 60)
-  assert.deepEqual(normalizeConfig({ enabled: false, volume: 42.6 }), {
+  assert.deepEqual(normalizeConfig({ enabled: false, muteUngrouped: true, volume: 42.6 }), {
     enabled: false,
     muteForegroundSession: true,
     muteSubagent: true,
+    muteUngrouped: true,
     persistent: true,
     volume: 43,
   })
@@ -55,6 +58,30 @@ await runTest('isSubagentSession detection', () => {
   assert.equal(isSubagentSession({ header: { origin: 'subagent' } }), true)
   assert.equal(isSubagentSession({ header: { parentSession: 's-root' } }), true)
   assert.equal(isSubagentSession({ header: { delegationDepth: 1 } }), true)
+})
+
+await runTest('isUngroupedSession detection', () => {
+  const registry = { list: () => [{ id: 'ws-1', sessionIds: ['s-grouped'] }] }
+  const sessions = {
+    get(id) {
+      if (id === 's-grouped') return { id: 's-grouped', header: {} }
+      if (id === 's-sub-grouped') return { id: 's-sub-grouped', header: { parentSession: 's-grouped' } }
+      if (id === 's-ungrouped') return { id: 's-ungrouped', header: {} }
+      if (id === 's-sub-ungrouped') return { id: 's-sub-ungrouped', header: { parentSession: 's-ungrouped' } }
+      return undefined
+    },
+  }
+  // Grouped vs ungrouped
+  assert.equal(isUngroupedSession('s-grouped', registry, sessions.get('s-grouped'), sessions), false)
+  assert.equal(isUngroupedSession('s-ungrouped', registry, sessions.get('s-ungrouped'), sessions), true)
+  // Subagent inherits root session grouping
+  assert.equal(isUngroupedSession('s-sub-grouped', registry, sessions.get('s-sub-grouped'), sessions), false)
+  assert.equal(isUngroupedSession('s-sub-ungrouped', registry, sessions.get('s-sub-ungrouped'), sessions), true)
+  // Empty workspaces => session is ungrouped
+  assert.equal(isUngroupedSession('s-ungrouped', { list: () => [] }), true)
+  // Missing or throwing workspaceRegistry fails open (false)
+  assert.equal(isUngroupedSession('s-ungrouped', null), false)
+  assert.equal(isUngroupedSession('s-ungrouped', { list() { throw new Error('unready') } }), false)
 })
 
 await runTest('foreground session muting including sidebar tab & settings edge cases', () => {
@@ -92,6 +119,12 @@ await runTest('foreground session muting including sidebar tab & settings edge c
   // Subagent filter
   assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, isSubagent: true, sessionId: 'sub1', clientStates: bgWindow, now }), true)
   assert.equal(shouldSuppressNotification({ config: { ...DEFAULT_CONFIG, muteSubagent: false }, isSubagent: true, sessionId: 'sub1', clientStates: bgWindow, now }), false)
+
+  // Ungrouped session filter
+  assert.equal(shouldSuppressNotification({ config: DEFAULT_CONFIG, isUngrouped: true, sessionId: 'u1', clientStates: bgWindow, now }), false)
+  assert.equal(shouldSuppressNotification({ config: { ...DEFAULT_CONFIG, muteUngrouped: true }, isUngrouped: true, sessionId: 'u1', clientStates: bgWindow, now }), true)
+  assert.equal(shouldSuppressNotification({ config: { ...DEFAULT_CONFIG, muteUngrouped: true }, isUngrouped: false, sessionId: 'g1', clientStates: bgWindow, now }), false)
+  assert.equal(shouldSuppressNotification({ config: { ...DEFAULT_CONFIG, muteUngrouped: true }, isUngrouped: true, sessionId: 'u1', clientStates: bgWindow, now, force: true }), false)
 
   // Force bypasses mute
   assert.equal(shouldSuppressNotification({ config: { ...DEFAULT_CONFIG, enabled: false }, sessionId: 's1', clientStates: fgViewing, now, force: true }), false)
@@ -171,6 +204,7 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
       return [{ type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Done building plugin' }] } } }]
     },
   }
+  const workspaceSessionIds = new Set(['sess-1'])
   const services = {
     settings: {
       configure(opts) {
@@ -186,6 +220,9 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
     },
     sessionTitle: {
       get() { return { title: 'Notify Dev' } },
+    },
+    workspaceRegistry: {
+      list() { return [{ id: 'ws-1', sessionIds: [...workspaceSessionIds] }] },
     },
   }
   const ctx = {
@@ -318,6 +355,30 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
   sessionEventHandler(fakeSession, { type: 'turn/end', seq: 10, data: { turn: 1, reason: { kind: 'completed' } } })
   statusHandler({ agent: { id: 'sess-1' }, status: 'idle' })
   assert.equal(snapshotCalls, 0)
+
+  // Ungrouped local session is suppressed when muteUngrouped is enabled
+  await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config', {
+    method: 'POST',
+    body: JSON.stringify({ muteUngrouped: true, muteForegroundSession: false }),
+  }))
+  await readNextData(r1)
+  await readNextData(r2)
+  workspaceSessionIds.delete('sess-1')
+  snapshotCalls = 0
+  statusHandler({ agent: { id: 'sess-1' }, status: 'running' })
+  sessionEventHandler(fakeSession, { type: 'turn/end', seq: 11, data: { turn: 2, reason: { kind: 'completed' } } })
+  statusHandler({ agent: { id: 'sess-1' }, status: 'idle' })
+  assert.equal(snapshotCalls, 0)
+  // Re-attaching sess-1 to a workspace allows notifications again
+  workspaceSessionIds.add('sess-1')
+  statusHandler({ agent: { id: 'sess-1' }, status: 'running' })
+  sessionEventHandler(fakeSession, { type: 'turn/end', seq: 12, data: { turn: 3, reason: { kind: 'completed' } } })
+  statusHandler({ agent: { id: 'sess-1' }, status: 'idle' })
+  assert.equal(snapshotCalls, 1)
+  const groupedNotify = await readNextData(r1)
+  assert.equal(groupedNotify.type, 'notify')
+  assert.equal(groupedNotify.notification.kind, 'completed')
+  await readNextData(r2)
 
   await r1.cancel()
   await r2.cancel()
@@ -547,6 +608,27 @@ await runTest('ds-harness-remote local forwarding route: mode guard, dedupe, loc
     body: JSON.stringify({ action: 'notify', eventKey: 'sub-1', kind: 'completed', sessionId: 'rem-sub', isSubagent: true }),
   }))).json()
   assert.equal(subRes.notified, false)
+
+  // Ungrouped remote session is allowed when muteUngrouped is false (default), suppressed when enabled
+  const ungAllowed = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'notify', eventKey: 'ung-1', kind: 'completed', sessionId: 'rem-ung', isUngrouped: true }),
+  }))).json()
+  assert.equal(ungAllowed.notified, true)
+  await readNext()
+
+  // Enable muteUngrouped and verify ungrouped remote session is suppressed
+  services.configEditor = { async edit(_e, fn) { fn({}) } }
+  await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config', {
+    method: 'POST',
+    body: JSON.stringify({ muteUngrouped: true }),
+  }))
+  await readNext()
+  const ungSuppressed = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({ action: 'notify', eventKey: 'ung-2', kind: 'completed', sessionId: 'rem-ung', isUngrouped: true }),
+  }))).json()
+  assert.equal(ungSuppressed.notified, false)
 
   // Dismiss forwards dismiss event
   const disRes = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {

@@ -97,6 +97,7 @@ git clone https://github.com/dawn2766/dsh-plugin-notify.git
 | `enabled` | `boolean` | `true` | 通知总开关 |
 | `muteForegroundSession` | `boolean` | `true` | DSH 在前台且正处于目标会话窗口时不提醒（位于侧边栏标签页或设置弹窗时仍提醒） |
 | `muteSubagent` | `boolean` | `true` | 过滤后台子代理会话通知，仅提醒主会话 |
+| `muteUngrouped` | `boolean` | `false` | 忽略未归属任何工作区（未分组）的会话提醒，仅提醒已分组会话 |
 | `persistent` | `boolean` | `true` | 通知常驻，仅在点击跳转或手动关闭后消失；关闭后 6 秒自动消失（鼠标悬停暂停计时） |
 | `volume` | `number` | `60` | 提示音音量（`0`–`100`，`0` 为静音） |
 

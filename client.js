@@ -10,6 +10,7 @@ window.__ModuleLoader__.load({
       enabled: true,
       muteForegroundSession: true,
       muteSubagent: true,
+      muteUngrouped: false,
       persistent: true,
       volume: 60,
     }
@@ -25,6 +26,8 @@ window.__ModuleLoader__.load({
         'muteForeground.desc': 'DSH 在前台且正处于当前会话窗口时不提醒；若切换至侧边栏标签页或设置页仍会提醒',
         'muteSubagent.title': '子代理不提醒',
         'muteSubagent.desc': '过滤后台子代理会话的状态通知，仅提醒主会话',
+        'muteUngrouped.title': '未分组对话不提醒',
+        'muteUngrouped.desc': '忽略未归属任何工作区（未分组）的会话提醒，仅提醒已分组会话',
         'persistent.title': '通知常驻',
         'persistent.desc': '开启后通知不会自动消失，仅在点击跳转或手动关闭后消失',
         'volume.title': '提示音音量',
@@ -59,6 +62,8 @@ window.__ModuleLoader__.load({
         'muteForeground.desc': 'Suppress alerts while DSH is focused on the active session; alerts still fire in sidebar panels or Settings',
         'muteSubagent.title': 'Mute subagents',
         'muteSubagent.desc': 'Filter out background subagent status alerts and notify for main sessions only',
+        'muteUngrouped.title': 'Mute ungrouped sessions',
+        'muteUngrouped.desc': 'Suppress alerts for sessions outside any workspace (Ungrouped) and notify for grouped sessions only',
         'persistent.title': 'Persistent notifications',
         'persistent.desc': 'Keep notifications visible until clicked or manually dismissed',
         'volume.title': 'Notification volume',
@@ -426,6 +431,15 @@ window.__ModuleLoader__.load({
                 dimmed: subDisabled,
                 disabled: saving,
                 onChange: (next) => { void updateField({ muteSubagent: next }) },
+              }),
+              h(SwitchRow, {
+                id: 'muteUngrouped',
+                title: t('muteUngrouped.title'),
+                desc: t('muteUngrouped.desc'),
+                checked: cfg.muteUngrouped,
+                dimmed: subDisabled,
+                disabled: saving,
+                onChange: (next) => { void updateField({ muteUngrouped: next }) },
               }),
               h(SwitchRow, {
                 id: 'persistent',
@@ -930,12 +944,35 @@ window.__ModuleLoader__.load({
 
       function getSessionMeta(sessionId) {
         const list = ctx.sessions.list.getSnapshot()
-        const row = list && list.byId ? list.byId[sessionId] : null
+        const byId = list && list.byId ? list.byId : null
+        const row = byId ? byId[sessionId] : null
         const title = (row && (row.displayTitle || row.title)) || ''
         const isSubagent = Boolean(
           row && (row.origin === 'subagent' || (typeof row.parentId === 'string' && row.parentId.length > 0))
         )
-        return { title, isSubagent }
+        let isUngrouped = false
+        const wsService = ctx.workspaces || (typeof ctx.get === 'function' ? ctx.get('workspaces') : null)
+        const wsSnap = wsService && wsService.list && typeof wsService.list.getSnapshot === 'function'
+          ? wsService.list.getSnapshot()
+          : null
+        if (sessionId && wsSnap && wsSnap.phase === 'ready' && Array.isArray(wsSnap.items)) {
+          let rootId = sessionId
+          let cur = row
+          const seen = new Set([sessionId])
+          while (cur && typeof cur.parentId === 'string' && cur.parentId.length > 0) {
+            const parentId = cur.parentId
+            if (seen.has(parentId)) break
+            seen.add(parentId)
+            rootId = parentId
+            cur = byId ? byId[parentId] : null
+          }
+          const grouped = wsSnap.items.some((ws) =>
+            Array.isArray(ws && ws.sessionIds) &&
+            (ws.sessionIds.includes(sessionId) || (rootId !== sessionId && ws.sessionIds.includes(rootId)))
+          )
+          isUngrouped = !grouped
+        }
+        return { title, isSubagent, isUngrouped }
       }
 
       function resolveClientDisplayReason(req) {
@@ -1019,6 +1056,7 @@ window.__ModuleLoader__.load({
                   title: meta.title,
                   body,
                   isSubagent: meta.isSubagent,
+                  isUngrouped: meta.isUngrouped,
                 })
               } else if (!nextKey && prev && prev.interactionKey) {
                 postRemoteEvent({
@@ -1040,6 +1078,7 @@ window.__ModuleLoader__.load({
                     title: meta.title,
                     body: '',
                     isSubagent: meta.isSubagent,
+                    isUngrouped: meta.isUngrouped,
                   })
                 }
               }
@@ -1075,6 +1114,7 @@ window.__ModuleLoader__.load({
                   title: meta.title,
                   body: msg,
                   isSubagent: meta.isSubagent,
+                  isUngrouped: meta.isUngrouped,
                 })
               })
             : null

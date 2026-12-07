@@ -30,5 +30,6 @@ All settings persist automatically to the active DSH profile under **Settings > 
 | `enabled` | `boolean` | `true` | Master toggle for notifications |
 | `muteForegroundSession` | `boolean` | `true` | Suppress alerts when DSH is focused on the target session (still alerts in sidebar panels or Settings) |
 | `muteSubagent` | `boolean` | `true` | Filter out background subagent session alerts and notify for main sessions only |
+| `muteUngrouped` | `boolean` | `false` | Suppress alerts for sessions outside any workspace (Ungrouped) and notify for grouped sessions only |
 | `persistent` | `boolean` | `true` | Keep notifications visible until clicked or dismissed; when off, auto-dismisses after 6s (pauses on hover) |
 | `volume` | `number` | `60` | Chime volume (`0`–`100`; `0` mutes sound) |
