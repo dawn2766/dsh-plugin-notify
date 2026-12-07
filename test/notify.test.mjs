@@ -17,6 +17,7 @@ import {
   formatAgentError,
 } from '../lib/summary.js'
 import { EventEmitter } from 'node:events'
+import vm from 'node:vm'
 import { createMacOverlay } from '../lib/macos-overlay.js'
 import { apply } from '../index.js'
 
@@ -577,6 +578,161 @@ await runTest('manifest, locales, and icon.svg validation', () => {
   const svg = readFileSync(join(ROOT, 'icon.svg'), 'utf8')
   assert.ok(svg.includes('viewBox="0 0 36 36"'))
   assert.ok(!svg.includes('<script') && !svg.includes('<style') && !svg.includes('<text'))
+})
+
+await runTest('client foreground state retry, heartbeat, and SSE CLOSED reconnect', async () => {
+  let loaded = null
+  const timeouts = new Map()
+  const intervals = new Map()
+  let nextTimerId = 1
+  const eventSources = []
+  const statePosts = []
+  let failNextStatePost = true
+
+  class FakeEventSource {
+    static CLOSED = 2
+    constructor(url) {
+      this.url = url
+      this.readyState = 0
+      this.closed = false
+      this._listeners = new Map()
+      eventSources.push(this)
+    }
+    addEventListener(type, fn) {
+      const list = this._listeners.get(type) || []
+      list.push(fn)
+      this._listeners.set(type, list)
+    }
+    emit(type) {
+      if (type === 'open') this.readyState = 1
+      for (const fn of this._listeners.get(type) || []) fn()
+    }
+    close() {
+      this.closed = true
+      this.readyState = FakeEventSource.CLOSED
+    }
+  }
+
+  const winListeners = new Map()
+  const fakeWindow = {
+    __ModuleLoader__: { load(mod) { loaded = mod } },
+    addEventListener(type, fn) { winListeners.set(type, fn) },
+    removeEventListener(type) { winListeners.delete(type) },
+    setTimeout(fn, delay) {
+      const id = nextTimerId++
+      timeouts.set(id, { fn, delay })
+      return id
+    },
+    clearTimeout(id) { timeouts.delete(id) },
+    setInterval(fn, delay) {
+      const id = nextTimerId++
+      intervals.set(id, { fn, delay })
+      return id
+    },
+    clearInterval(id) { intervals.delete(id) },
+  }
+  const fakeDocument = {
+    visibilityState: 'visible',
+    hasFocus: () => true,
+    head: { appendChild() {} },
+    body: { hasAttribute: () => false },
+    createElement: () => ({ setAttribute() {}, remove() {}, textContent: '' }),
+    querySelector: () => null,
+    addEventListener() {},
+    removeEventListener() {},
+  }
+  const fakeFetch = async (url, opts) => {
+    if (url === '/api/dsh-notify/state') {
+      statePosts.push(JSON.parse(opts.body))
+      if (failNextStatePost) {
+        failNextStatePost = false
+        return { ok: false, status: 503, text: async () => '' }
+      }
+      return { ok: true, status: 200, text: async () => '{"ok":true}' }
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ config: DEFAULT_CONFIG }) }
+  }
+
+  const code = readFileSync(join(ROOT, 'client.js'), 'utf8')
+  vm.runInNewContext(code, {
+    window: fakeWindow,
+    document: fakeDocument,
+    fetch: fakeFetch,
+    EventSource: FakeEventSource,
+    crypto: { randomUUID: () => 'test-client-1' },
+  })
+  assert.ok(loaded && typeof loaded.factory === 'function')
+  const plugin = loaded.factory((dep) => {
+    if (dep === 'react') return { createElement: () => null, useEffect() {}, useRef() {}, useState() {} }
+    return {}
+  })
+
+  const cleanups = []
+  const fakeCtx = {
+    locale: { register: () => () => {}, bind: () => (k) => k, getSnapshot: () => ({ active: 'zh' }) },
+    sessions: { list: { getSnapshot: () => ({ byId: { s1: { id: 's1', retainedBy: { mainView: 1 } } } }), subscribe: () => () => {} } },
+    layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel() {} },
+    slots: { inject() {}, register() { return () => {} } },
+    uiWorkspace: { openSession() {} },
+    uiSession: null,
+    remote: null,
+    get: () => null,
+    on: () => () => {},
+    effect(fn) {
+      const dispose = fn()
+      if (typeof dispose === 'function') cleanups.push(dispose)
+    },
+  }
+
+  plugin.apply(fakeCtx)
+  await Promise.resolve()
+  await Promise.resolve()
+
+  // 1. Initial /state POST failed (503) -> lastSentJson must be cleared so next identical report resends
+  assert.equal(statePosts.length, 1)
+  winListeners.get('focus')()
+  const reportTimers = [...timeouts.entries()].filter(([, t]) => t.delay === 80)
+  assert.equal(reportTimers.length, 1)
+  timeouts.delete(reportTimers[0][0])
+  reportTimers[0][1].fn()
+  await Promise.resolve()
+  assert.equal(statePosts.length, 2)
+  assert.equal(statePosts[1].activeSessionId, 's1')
+
+  // 2. Periodic 25s state heartbeat re-posts even without state change
+  const hbEntries = [...intervals.entries()].filter(([, t]) => t.delay === 25_000)
+  assert.equal(hbEntries.length, 1)
+  hbEntries[0][1].fn()
+  await Promise.resolve()
+  assert.equal(statePosts.length, 3)
+
+  // 3. SSE transitions to CLOSED on non-200 -> reconnects with backoff and re-syncs state on open
+  assert.equal(eventSources.length, 1)
+  eventSources[0].readyState = FakeEventSource.CLOSED
+  eventSources[0].onerror()
+  const reconn1 = [...timeouts.entries()].filter(([, t]) => t.delay === 1000)
+  assert.equal(reconn1.length, 1)
+  timeouts.delete(reconn1[0][0])
+  reconn1[0][1].fn()
+  assert.equal(eventSources.length, 2)
+
+  // Backoff doubles if second connection also closes
+  eventSources[1].readyState = FakeEventSource.CLOSED
+  eventSources[1].onerror()
+  const reconn2 = [...timeouts.entries()].filter(([, t]) => t.delay === 2000)
+  assert.equal(reconn2.length, 1)
+  timeouts.delete(reconn2[0][0])
+  reconn2[0][1].fn()
+  assert.equal(eventSources.length, 3)
+
+  // On open, retryDelay resets and state is force-posted
+  eventSources[2].emit('open')
+  await Promise.resolve()
+  assert.equal(statePosts.length, 4)
+
+  for (const fn of cleanups) fn()
+  assert.equal(intervals.size, 0)
+  assert.equal(eventSources[2].closed, true)
 })
 
 console.log('ALL TESTS PASSED')

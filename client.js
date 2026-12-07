@@ -699,7 +699,13 @@ window.__ModuleLoader__.load({
           headers: { 'Content-Type': 'application/json' },
           body: serialized,
           keepalive: true,
-        }).catch(() => {})
+        })
+          .then((res) => {
+            if (!res.ok && lastSentJson === serialized) lastSentJson = ''
+          })
+          .catch(() => {
+            if (lastSentJson === serialized) lastSentJson = ''
+          })
       }
 
       function scheduleReport() {
@@ -740,8 +746,10 @@ window.__ModuleLoader__.load({
         if (observer && document.body) observer.observe(document.body, { childList: true, subtree: true })
 
         postState(false)
+        const stateHeartbeat = window.setInterval(() => { postState(true) }, 25_000)
 
         return () => {
+          window.clearInterval(stateHeartbeat)
           if (reportTimer) {
             window.clearTimeout(reportTimer)
             reportTimer = null
@@ -763,6 +771,9 @@ window.__ModuleLoader__.load({
 
       ctx.effect(() => {
         let disposed = false
+        let es = null
+        let reconnectTimer = null
+        let retryDelay = 1000
 
         requestJson('/config', { method: 'GET' })
           .then((data) => {
@@ -777,10 +788,6 @@ window.__ModuleLoader__.load({
           .catch(() => {
             if (!disposed) store.set({ loadError: true })
           })
-
-        const es = typeof EventSource !== 'undefined'
-          ? new EventSource(API_BASE + '/events?clientId=' + encodeURIComponent(clientId))
-          : null
 
         function handleInit(data) {
           store.set((prev) => ({
@@ -807,8 +814,26 @@ window.__ModuleLoader__.load({
           if (n.useWebFallback) showWebNotification(n)
         }
 
-        if (es) {
-          es.onmessage = (e) => {
+        function scheduleReconnect() {
+          if (disposed || reconnectTimer !== null) return
+          const delay = retryDelay
+          retryDelay = Math.min(retryDelay * 2, 30_000)
+          reconnectTimer = window.setTimeout(() => {
+            reconnectTimer = null
+            connectSse()
+          }, delay)
+        }
+
+        function connectSse() {
+          if (disposed || typeof EventSource === 'undefined') return
+          if (es) {
+            try { es.close() } catch {}
+            es = null
+          }
+          const nextEs = new EventSource(API_BASE + '/events?clientId=' + encodeURIComponent(clientId))
+          es = nextEs
+          nextEs.onmessage = (e) => {
+            if (disposed || es !== nextEs) return
             const data = safeParse(e.data)
             if (!data || typeof data !== 'object') return
             if (data.type === 'init') handleInit(data)
@@ -817,13 +842,34 @@ window.__ModuleLoader__.load({
             else if (data.type === 'dismiss') closeWebNotifications(data.sessionId, Boolean(data.all))
             else if (data.type === 'focus-session') focusSession(data.sessionId)
           }
-          es.addEventListener('open', () => { postState(true) })
+          nextEs.addEventListener('open', () => {
+            if (disposed || es !== nextEs) return
+            retryDelay = 1000
+            postState(true)
+          })
+          nextEs.onerror = () => {
+            if (disposed || es !== nextEs) return
+            // Non-200 responses (e.g. 404/503 during plugin reload) permanently move EventSource to CLOSED
+            if (nextEs.readyState === EventSource.CLOSED) {
+              es = null
+              scheduleReconnect()
+            }
+          }
         }
+
+        connectSse()
 
         return () => {
           disposed = true
+          if (reconnectTimer !== null) {
+            window.clearTimeout(reconnectTimer)
+            reconnectTimer = null
+          }
           closeWebNotifications('', true)
-          if (es) es.close()
+          if (es) {
+            es.close()
+            es = null
+          }
         }
       }, 'dsh-notify: sse')
 
