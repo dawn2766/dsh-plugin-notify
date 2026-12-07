@@ -580,14 +580,16 @@ await runTest('manifest, locales, and icon.svg validation', () => {
   assert.ok(!svg.includes('<script') && !svg.includes('<style') && !svg.includes('<text'))
 })
 
-await runTest('client foreground state retry, heartbeat, and SSE CLOSED reconnect', async () => {
+await runTest('client foreground state: event-driven (no polling), bounded retry, focusin, connection/reset, SSE reconnect', async () => {
   let loaded = null
   const timeouts = new Map()
   const intervals = new Map()
   let nextTimerId = 1
   const eventSources = []
   const statePosts = []
+  const stateFetchOpts = []
   let failNextStatePost = true
+  let focused = true
 
   class FakeEventSource {
     static CLOSED = 2
@@ -614,6 +616,8 @@ await runTest('client foreground state retry, heartbeat, and SSE CLOSED reconnec
   }
 
   const winListeners = new Map()
+  const docListeners = new Map()
+  const ctxListeners = new Map()
   const fakeWindow = {
     __ModuleLoader__: { load(mod) { loaded = mod } },
     addEventListener(type, fn) { winListeners.set(type, fn) },
@@ -633,17 +637,18 @@ await runTest('client foreground state retry, heartbeat, and SSE CLOSED reconnec
   }
   const fakeDocument = {
     visibilityState: 'visible',
-    hasFocus: () => true,
+    hasFocus: () => focused,
     head: { appendChild() {} },
     body: { hasAttribute: () => false },
     createElement: () => ({ setAttribute() {}, remove() {}, textContent: '' }),
     querySelector: () => null,
-    addEventListener() {},
-    removeEventListener() {},
+    addEventListener(type, fn) { docListeners.set(type, fn) },
+    removeEventListener(type) { docListeners.delete(type) },
   }
   const fakeFetch = async (url, opts) => {
     if (url === '/api/dsh-notify/state') {
       statePosts.push(JSON.parse(opts.body))
+      stateFetchOpts.push(opts)
       if (failNextStatePost) {
         failNextStatePost = false
         return { ok: false, status: 503, text: async () => '' }
@@ -677,7 +682,15 @@ await runTest('client foreground state retry, heartbeat, and SSE CLOSED reconnec
     uiSession: null,
     remote: null,
     get: () => null,
-    on: () => () => {},
+    on(event, fn) {
+      const list = ctxListeners.get(event) || []
+      list.push(fn)
+      ctxListeners.set(event, list)
+      return () => {
+        const cur = ctxListeners.get(event)
+        if (cur) ctxListeners.set(event, cur.filter((f) => f !== fn))
+      }
+    },
     effect(fn) {
       const dispose = fn()
       if (typeof dispose === 'function') cleanups.push(dispose)
@@ -688,23 +701,36 @@ await runTest('client foreground state retry, heartbeat, and SSE CLOSED reconnec
   await Promise.resolve()
   await Promise.resolve()
 
-  // 1. Initial /state POST failed (503) -> lastSentJson must be cleared so next identical report resends
+  // 0. No client-side setInterval polling and no keepalive flag on /state POST
+  assert.equal(intervals.size, 0)
   assert.equal(statePosts.length, 1)
-  winListeners.get('focus')()
-  const reportTimers = [...timeouts.entries()].filter(([, t]) => t.delay === 80)
-  assert.equal(reportTimers.length, 1)
-  timeouts.delete(reportTimers[0][0])
-  reportTimers[0][1].fn()
+  assert.equal(stateFetchOpts[0].keepalive, undefined)
+
+  // 1. Failed initial /state POST (503) schedules a 2000ms bounded retry automatically
+  const retryTimers = [...timeouts.entries()].filter(([, t]) => t.delay === 2000)
+  assert.equal(retryTimers.length, 1)
+  timeouts.delete(retryTimers[0][0])
+  retryTimers[0][1].fn()
   await Promise.resolve()
   assert.equal(statePosts.length, 2)
   assert.equal(statePosts[1].activeSessionId, 's1')
 
-  // 2. Periodic 25s state heartbeat re-posts even without state change
-  const hbEntries = [...intervals.entries()].filter(([, t]) => t.delay === 25_000)
-  assert.equal(hbEntries.length, 1)
-  hbEntries[0][1].fn()
+  // 2. focusin syncs focused=true when focus changed without window.focus
+  focused = false
+  winListeners.get('blur')()
+  const blurTimer = [...timeouts.entries()].find(([, t]) => t.delay === 80)
+  timeouts.delete(blurTimer[0])
+  blurTimer[1].fn()
   await Promise.resolve()
-  assert.equal(statePosts.length, 3)
+  assert.equal(statePosts[2].focused, false)
+
+  focused = true
+  docListeners.get('focusin')()
+  const focusInTimer = [...timeouts.entries()].find(([, t]) => t.delay === 80)
+  timeouts.delete(focusInTimer[0])
+  focusInTimer[1].fn()
+  await Promise.resolve()
+  assert.equal(statePosts[3].focused, true)
 
   // 3. SSE transitions to CLOSED on non-200 -> reconnects with backoff and re-syncs state on open
   assert.equal(eventSources.length, 1)
@@ -716,22 +742,20 @@ await runTest('client foreground state retry, heartbeat, and SSE CLOSED reconnec
   reconn1[0][1].fn()
   assert.equal(eventSources.length, 2)
 
-  // Backoff doubles if second connection also closes
+  // 4. connection/reset force-syncs state and reconnects closed SSE immediately
   eventSources[1].readyState = FakeEventSource.CLOSED
-  eventSources[1].onerror()
-  const reconn2 = [...timeouts.entries()].filter(([, t]) => t.delay === 2000)
-  assert.equal(reconn2.length, 1)
-  timeouts.delete(reconn2[0][0])
-  reconn2[0][1].fn()
+  for (const fn of ctxListeners.get('connection/reset') || []) fn()
+  await Promise.resolve()
   assert.equal(eventSources.length, 3)
+  assert.equal(statePosts.length, 5)
 
   // On open, retryDelay resets and state is force-posted
   eventSources[2].emit('open')
   await Promise.resolve()
-  assert.equal(statePosts.length, 4)
+  assert.equal(statePosts.length, 6)
 
   for (const fn of cleanups) fn()
-  assert.equal(intervals.size, 0)
+  assert.equal(timeouts.size, 0)
   assert.equal(eventSources[2].closed, true)
 })
 

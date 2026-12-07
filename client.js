@@ -687,25 +687,58 @@ window.__ModuleLoader__.load({
       }
 
       let reportTimer = null
+      let retryStateTimer = null
+      let stateRetryCount = 0
+      let stateActive = false
       let lastSentJson = ''
 
+      function clearStateRetry() {
+        if (retryStateTimer !== null) {
+          window.clearTimeout(retryStateTimer)
+          retryStateTimer = null
+        }
+      }
+
       function postState(force) {
+        if (!stateActive) return
         const payload = readClientState()
         const serialized = JSON.stringify(payload)
         if (!force && serialized === lastSentJson) return
+        clearStateRetry()
         lastSentJson = serialized
         fetch(API_BASE + '/state', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: serialized,
-          keepalive: true,
         })
           .then((res) => {
-            if (!res.ok && lastSentJson === serialized) lastSentJson = ''
+            if (!stateActive) return
+            if (res.ok) {
+              stateRetryCount = 0
+              return
+            }
+            if (lastSentJson === serialized) {
+              lastSentJson = ''
+              scheduleStateRetry()
+            }
           })
           .catch(() => {
-            if (lastSentJson === serialized) lastSentJson = ''
+            if (!stateActive) return
+            if (lastSentJson === serialized) {
+              lastSentJson = ''
+              scheduleStateRetry()
+            }
           })
+      }
+
+      function scheduleStateRetry() {
+        if (!stateActive || retryStateTimer !== null || stateRetryCount >= 3) return
+        const delay = 2000 * Math.pow(2, stateRetryCount)
+        stateRetryCount += 1
+        retryStateTimer = window.setTimeout(() => {
+          retryStateTimer = null
+          postState(true)
+        }, delay)
       }
 
       function scheduleReport() {
@@ -717,15 +750,21 @@ window.__ModuleLoader__.load({
       }
 
       ctx.effect(() => {
+        stateActive = true
         const offSessions = ctx.sessions.list.subscribe(scheduleReport)
         const offPanel = ctx.layout.panelInfo.subscribe(scheduleReport)
         const offTheme = ctx.on('theme/change', scheduleReport)
         const offLocale = ctx.on('locale/change', scheduleReport)
+        const offConnReset = ctx.on('connection/reset', () => {
+          stateRetryCount = 0
+          postState(true)
+        })
         const onFocus = () => scheduleReport()
         const onBlur = () => scheduleReport()
         const onVisibility = () => scheduleReport()
         window.addEventListener('focus', onFocus)
         window.addEventListener('blur', onBlur)
+        document.addEventListener('focusin', onFocus)
         document.addEventListener('visibilitychange', onVisibility)
 
         let lastSettingsOpen = Boolean(document.querySelector('[data-shortcut-modal="settings"]'))
@@ -743,13 +782,14 @@ window.__ModuleLoader__.load({
               }, 120)
             })
           : null
-        if (observer && document.body) observer.observe(document.body, { childList: true, subtree: true })
+        // Settings modal portals directly into document.body; childList avoids firing on every streamed token
+        if (observer && document.body) observer.observe(document.body, { childList: true })
 
         postState(false)
-        const stateHeartbeat = window.setInterval(() => { postState(true) }, 25_000)
 
         return () => {
-          window.clearInterval(stateHeartbeat)
+          stateActive = false
+          clearStateRetry()
           if (reportTimer) {
             window.clearTimeout(reportTimer)
             reportTimer = null
@@ -762,8 +802,10 @@ window.__ModuleLoader__.load({
           offPanel()
           offTheme()
           offLocale()
+          offConnReset()
           window.removeEventListener('focus', onFocus)
           window.removeEventListener('blur', onBlur)
+          document.removeEventListener('focusin', onFocus)
           document.removeEventListener('visibilitychange', onVisibility)
           if (observer) observer.disconnect()
         }
@@ -857,10 +899,23 @@ window.__ModuleLoader__.load({
           }
         }
 
+        const offConnReset = ctx.on('connection/reset', () => {
+          if (disposed) return
+          if (!es || (typeof EventSource !== 'undefined' && es.readyState === EventSource.CLOSED)) {
+            if (reconnectTimer !== null) {
+              window.clearTimeout(reconnectTimer)
+              reconnectTimer = null
+            }
+            retryDelay = 1000
+            connectSse()
+          }
+        })
+
         connectSse()
 
         return () => {
           disposed = true
+          offConnReset()
           if (reconnectTimer !== null) {
             window.clearTimeout(reconnectTimer)
             reconnectTimer = null
@@ -901,7 +956,6 @@ window.__ModuleLoader__.load({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
-          keepalive: true,
         }).catch(() => {})
       }
 
