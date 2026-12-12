@@ -56,7 +56,9 @@ await runTest('isSubagentSession detection', () => {
   assert.equal(isSubagentSession(null), false)
   assert.equal(isSubagentSession({ header: {} }), false)
   assert.equal(isSubagentSession({ header: { origin: 'subagent' } }), true)
-  assert.equal(isSubagentSession({ header: { parentSession: 's-root' } }), true)
+  assert.equal(isSubagentSession({ header: { parentSession: 's-root' } }), false)
+  assert.equal(isSubagentSession({ header: { origin: 'side', parentSession: 's-root' } }), false)
+  assert.equal(isSubagentSession({ header: { origin: 'rewind', parentSession: 's-root' } }), false)
   assert.equal(isSubagentSession({ header: { delegationDepth: 1 } }), true)
 })
 
@@ -691,6 +693,9 @@ await runTest('client foreground state: event-driven (no polling), bounded retry
       if (type === 'open') this.readyState = 1
       for (const fn of this._listeners.get(type) || []) fn()
     }
+    emitMessage(payload) {
+      if (typeof this.onmessage === 'function') this.onmessage({ data: JSON.stringify(payload) })
+    }
     close() {
       this.closed = true
       this.readyState = FakeEventSource.CLOSED
@@ -737,6 +742,10 @@ await runTest('client foreground state: event-driven (no polling), bounded retry
       }
       return { ok: true, status: 200, text: async () => '{"ok":true}' }
     }
+    if (url === '/api/dsh-notify/remote-event') {
+      remoteEvents.push(JSON.parse(opts.body))
+      return { ok: true, status: 200, text: async () => '{"ok":true}' }
+    }
     return { ok: true, status: 200, text: async () => JSON.stringify({ config: DEFAULT_CONFIG }) }
   }
 
@@ -753,17 +762,43 @@ await runTest('client foreground state: event-driven (no polling), bounded retry
     if (dep === 'react') return { createElement: () => null, useEffect() {}, useRef() {}, useState() {} }
     return {}
   })
+  assert.ok(plugin.inject.includes('uiSession.sessionStatus'))
 
   const cleanups = []
-  const fakeCtx = {
+  const remoteEvents = []
+  const statusListeners = new Set()
+  let statusMap = new Map()
+  const workspacesService = {
+    list: { getSnapshot: () => ({ phase: 'ready', items: [{ id: 'ws-1', sessionIds: ['s1'] }] }) },
+  }
+  const injectedSet = new Set(plugin.inject)
+  const baseCtx = {
     locale: { register: () => () => {}, bind: () => (k) => k, getSnapshot: () => ({ active: 'zh' }) },
-    sessions: { list: { getSnapshot: () => ({ byId: { s1: { id: 's1', retainedBy: { mainView: 1 } } } }), subscribe: () => () => {} } },
+    sessions: {
+      list: {
+        getSnapshot: () => ({
+          byId: {
+            s1: { id: 's1', title: 'Main', retainedBy: { mainView: 1 } },
+            s2: { id: 's2', title: 'Forked', parentId: 's1' },
+          },
+        }),
+        subscribe: () => () => {},
+      },
+    },
     layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel() {} },
     slots: { inject() {}, register() { return () => {} } },
     uiWorkspace: { openSession() {} },
-    uiSession: null,
-    remote: null,
-    get: () => null,
+    uiSession: {
+      sessionStatus: {
+        getSnapshot: () => statusMap,
+        subscribe: (fn) => {
+          statusListeners.add(fn)
+          return () => statusListeners.delete(fn)
+        },
+      },
+    },
+    remote: { $on: () => () => {} },
+    get: (name) => (name === 'workspaces' ? workspacesService : null),
     on(event, fn) {
       const list = ctxListeners.get(event) || []
       list.push(fn)
@@ -778,6 +813,15 @@ await runTest('client foreground state: event-driven (no polling), bounded retry
       if (typeof dispose === 'function') cleanups.push(dispose)
     },
   }
+  const serviceKeys = new Set(['slots', 'locale', 'layout', 'sessions', 'uiWorkspace', 'uiSession', 'remote', 'workspaces', 'theme'])
+  const fakeCtx = new Proxy(baseCtx, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && serviceKeys.has(prop) && !injectedSet.has(prop)) {
+        throw new Error(`cannot get property "${prop}" without inject`)
+      }
+      return Reflect.get(target, prop, receiver)
+    },
+  })
 
   plugin.apply(fakeCtx)
   await Promise.resolve()
@@ -835,6 +879,18 @@ await runTest('client foreground state: event-driven (no polling), bounded retry
   eventSources[2].emit('open')
   await Promise.resolve()
   assert.equal(statePosts.length, 6)
+
+  // 5. Remote mode bridge reads workspaces via ctx.get (not uninjected ctx.workspaces) and preserves forked session
+  statusMap = new Map([['s2', { running: true }]])
+  eventSources[2].emitMessage({ type: 'init', config: DEFAULT_CONFIG, capabilities: { remoteMode: true } })
+  statusMap = new Map([['s2', { running: false }]])
+  for (const fn of statusListeners) fn()
+  await Promise.resolve()
+  assert.equal(remoteEvents.length, 1)
+  assert.equal(remoteEvents[0].sessionId, 's2')
+  assert.equal(remoteEvents[0].kind, 'completed')
+  assert.equal(remoteEvents[0].isSubagent, false)
+  assert.equal(remoteEvents[0].isUngrouped, false)
 
   for (const fn of cleanups) fn()
   assert.equal(timeouts.size, 0)

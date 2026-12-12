@@ -947,11 +947,9 @@ window.__ModuleLoader__.load({
         const byId = list && list.byId ? list.byId : null
         const row = byId ? byId[sessionId] : null
         const title = (row && (row.displayTitle || row.title)) || ''
-        const isSubagent = Boolean(
-          row && (row.origin === 'subagent' || (typeof row.parentId === 'string' && row.parentId.length > 0))
-        )
+        const isSubagent = Boolean(row && row.origin === 'subagent')
         let isUngrouped = false
-        const wsService = ctx.workspaces || (typeof ctx.get === 'function' ? ctx.get('workspaces') : null)
+        const wsService = typeof ctx.get === 'function' ? ctx.get('workspaces') : null
         const wsSnap = wsService && wsService.list && typeof wsService.list.getSnapshot === 'function'
           ? wsService.list.getSnapshot()
           : null
@@ -1198,7 +1196,7 @@ window.__ModuleLoader__.load({
 
     return {
       name: '@dawn2766/dsh-plugin-notify',
-      inject: ['slots', 'locale', 'layout', 'sessions', 'uiWorkspace', 'uiSession', 'remote'],
+      inject: ['slots', 'locale', 'layout', 'sessions', 'uiWorkspace', 'uiSession', 'uiSession.sessionStatus', 'remote'],
       apply,
     }
   },
