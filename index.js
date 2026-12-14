@@ -16,7 +16,7 @@ import {
 import { createWinOverlay } from './lib/win-overlay.js'
 import { createMacOverlay } from './lib/macos-overlay.js'
 
-export const inject = ['connection', 'sessions', 'agents']
+export const inject = ['connection', 'webServer', 'sessions', 'agents']
 
 const VALID_TEST_KINDS = new Set(['completed', 'approval', 'question', 'error'])
 
@@ -708,12 +708,19 @@ export function apply(ctx, rawConfig = {}) {
     'dsh-notify: route remote-event',
   )
 
+  // Register SSE outside /api/* so the long-lived stream does not block Desktop update request draining
   ctx.effect(() =>
-    ctx.connection.fetch.register({
-      path: '/api/dsh-notify/events',
-      methods: ['GET'],
-      requestBody: 'buffered',
-      fetch: async (request) => {
+    ctx.webServer.register({
+      kind: 'exact',
+      path: '/dsh-notify/events',
+      auth: 'required',
+      resource: async (request, peer) => {
+        if (peer?.principal?.kind !== 'owner') {
+          return new Response('forbidden', { status: 403 })
+        }
+        if (request.method === 'HEAD') {
+          return new Response(null, { status: 200, headers: SSE_HEADERS })
+        }
         const url = new URL(request.url)
         const clientId = url.searchParams.get('clientId') || ''
         let closed = false

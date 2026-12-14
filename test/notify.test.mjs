@@ -192,6 +192,7 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
   const listeners = new Map()
   const listenerOpts = new Map()
   const routes = new Map()
+  const webRoutes = new Map()
   const cleanups = []
   let autoConfigured = null
   let persistedConfig = null
@@ -239,6 +240,12 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
         },
       },
     },
+    webServer: {
+      register(def) {
+        webRoutes.set(def.path, def)
+        return () => webRoutes.delete(def.path)
+      },
+    },
     get(key) { return services[key] },
     effect(fn) {
       const dispose = fn()
@@ -258,7 +265,15 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
   assert.equal(routes.has('/api/dsh-notify/state'), true)
   assert.equal(routes.has('/api/dsh-notify/test'), true)
   assert.equal(routes.has('/api/dsh-notify/dismiss-all'), true)
-  assert.equal(routes.has('/api/dsh-notify/events'), true)
+  assert.equal(routes.has('/api/dsh-notify/events'), false)
+  const eventsRoute = webRoutes.get('/dsh-notify/events')
+  assert.equal(eventsRoute?.kind, 'exact')
+  assert.equal(eventsRoute?.auth, 'required')
+  const ownerPeer = { principal: { kind: 'owner' } }
+  const forbiddenRes = await eventsRoute.resource(new Request('http://localhost/dsh-notify/events'), { principal: { kind: 'guest' } })
+  assert.equal(forbiddenRes.status, 403)
+  const headRes = await eventsRoute.resource(new Request('http://localhost/dsh-notify/events', { method: 'HEAD' }), ownerPeer)
+  assert.equal(headRes.status, 200)
 
   // Waterfall listeners MUST register with { prepend: true } so they run before dsh-api-remotes
   assert.equal(listenerOpts.get('approval/request')?.prepend, true)
@@ -293,8 +308,8 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
   failPersist = false
 
   // Open two SSE clients to verify sound deduplication and event delivery
-  const sse1 = await routes.get('/api/dsh-notify/events').fetch(new Request(baseUrl + '/api/dsh-notify/events?clientId=c1'))
-  const sse2 = await routes.get('/api/dsh-notify/events').fetch(new Request(baseUrl + '/api/dsh-notify/events?clientId=c2'))
+  const sse1 = await eventsRoute.resource(new Request(baseUrl + '/dsh-notify/events?clientId=c1'), ownerPeer)
+  const sse2 = await eventsRoute.resource(new Request(baseUrl + '/dsh-notify/events?clientId=c2'), ownerPeer)
   const r1 = sse1.body.getReader()
   const r2 = sse2.body.getReader()
   const dec = new TextDecoder()
@@ -387,6 +402,7 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
   for (const fn of cleanups) fn()
   assert.equal(autoConfigured, 'disposed')
   assert.equal(routes.size, 0)
+  assert.equal(webRoutes.size, 0)
 })
 
 await runTest('macOS overlay: non-darwin, terminal-notifier, osascript fallback, error fallback, dispose', () => {
@@ -502,6 +518,7 @@ await runTest('macOS overlay: non-darwin, terminal-notifier, osascript fallback,
 
 await runTest('ds-harness-remote local forwarding route: mode guard, dedupe, local-session guard, dismiss', async () => {
   const routes = new Map()
+  const webRoutes = new Map()
   const cleanups = []
   let remoteMode = false
   const localSession = { id: 'local-1', header: {} }
@@ -524,6 +541,12 @@ await runTest('ds-harness-remote local forwarding route: mode guard, dedupe, loc
           routes.set(def.path, def)
           return () => routes.delete(def.path)
         },
+      },
+    },
+    webServer: {
+      register(def) {
+        webRoutes.set(def.path, def)
+        return () => webRoutes.delete(def.path)
       },
     },
     get(key) { return services[key] },
@@ -553,7 +576,10 @@ await runTest('ds-harness-remote local forwarding route: mode guard, dedupe, loc
   assert.equal(remoteCfg.capabilities.remoteHostName, 'GPU-Box')
 
   // Open SSE client to observe forwarded notifications
-  const sse = await routes.get('/api/dsh-notify/events').fetch(new Request(baseUrl + '/api/dsh-notify/events?clientId=rc1'))
+  const sse = await webRoutes.get('/dsh-notify/events').resource(
+    new Request(baseUrl + '/dsh-notify/events?clientId=rc1'),
+    { principal: { kind: 'owner' } },
+  )
   const reader = sse.body.getReader()
   const dec = new TextDecoder()
   async function readNext() {
@@ -860,6 +886,7 @@ await runTest('client foreground state: event-driven (no polling), bounded retry
 
   // 3. SSE transitions to CLOSED on non-200 -> reconnects with backoff and re-syncs state on open
   assert.equal(eventSources.length, 1)
+  assert.ok(eventSources[0].url.startsWith('/dsh-notify/events?clientId='))
   eventSources[0].readyState = FakeEventSource.CLOSED
   eventSources[0].onerror()
   const reconn1 = [...timeouts.entries()].filter(([, t]) => t.delay === 1000)

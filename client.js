@@ -6,6 +6,7 @@ window.__ModuleLoader__.load({
 
     const NS = 'dsh-notify'
     const API_BASE = '/api/dsh-notify'
+    const EVENTS_PATH = '/dsh-notify/events'
     const DEFAULT_CONFIG = {
       enabled: true,
       muteForegroundSession: true,
@@ -886,7 +887,7 @@ window.__ModuleLoader__.load({
             try { es.close() } catch {}
             es = null
           }
-          const nextEs = new EventSource(API_BASE + '/events?clientId=' + encodeURIComponent(clientId))
+          const nextEs = new EventSource(EVENTS_PATH + '?clientId=' + encodeURIComponent(clientId))
           es = nextEs
           nextEs.onmessage = (e) => {
             if (disposed || es !== nextEs) return
