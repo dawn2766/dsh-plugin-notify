@@ -832,19 +832,23 @@ window.__ModuleLoader__.load({
         let reconnectTimer = null
         let retryDelay = 1000
 
-        requestJson('/config', { method: 'GET' })
-          .then((data) => {
-            if (disposed || !data) return
-            store.set((prev) => ({
-              ...prev,
-              config: { ...DEFAULT_CONFIG, ...(data.config || data) },
-              capabilities: data.capabilities ?? prev.capabilities,
-              loadError: false,
-            }))
-          })
-          .catch(() => {
-            if (!disposed) store.set({ loadError: true })
-          })
+        function fetchConfig(reportError) {
+          requestJson('/config', { method: 'GET' })
+            .then((data) => {
+              if (disposed || !data) return
+              store.set((prev) => ({
+                ...prev,
+                config: { ...DEFAULT_CONFIG, ...(data.config || data) },
+                capabilities: data.capabilities ?? prev.capabilities,
+                loadError: false,
+              }))
+            })
+            .catch(() => {
+              if (reportError && !disposed) store.set({ loadError: true })
+            })
+        }
+
+        fetchConfig(true)
 
         function handleInit(data) {
           store.set((prev) => ({
@@ -916,6 +920,7 @@ window.__ModuleLoader__.load({
 
         const offConnReset = ctx.on('connection/reset', () => {
           if (disposed) return
+          fetchConfig(false)
           if (!es || (typeof EventSource !== 'undefined' && es.readyState === EventSource.CLOSED)) {
             if (reconnectTimer !== null) {
               window.clearTimeout(reconnectTimer)
@@ -995,6 +1000,27 @@ window.__ModuleLoader__.load({
         }).catch(() => {})
       }
 
+      function getRemoteAssistantText(sessionId) {
+        if (!sessionId || typeof ctx.sessions?.binding !== 'function') return ''
+        try {
+          const entries = ctx.sessions.binding(sessionId)?.eventSource?.getSnapshot?.()?.entries
+          if (!Array.isArray(entries)) return ''
+          for (let i = entries.length - 1; i >= 0; i -= 1) {
+            const ev = entries[i]?.event
+            if (ev?.type !== 'assistant/message') continue
+            const blocks = ev.data?.message?.content
+            if (!Array.isArray(blocks)) continue
+            const text = blocks
+              .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+              .map((b) => b.text)
+              .join('\n\n')
+              .trim()
+            if (text) return text.slice(0, 600)
+          }
+        } catch {}
+        return ''
+      }
+
       ctx.effect(() => {
         const uiSession = ctx.uiSession || (typeof ctx.get === 'function' ? ctx.get('uiSession') : null)
         const remote = ctx.remote || (typeof ctx.get === 'function' ? ctx.get('remote') : null)
@@ -1068,14 +1094,17 @@ window.__ModuleLoader__.load({
               if (prev && prev.running === true && nextRunning === false) {
                 const hadRecentError = Date.now() - (recentErrors.get(sessionId) || 0) < 2000
                 if (!nextKey && !hadRecentError) {
+                  const failed = Boolean(st && st.completionFailed)
+                  const kind = failed ? 'error' : 'completed'
+                  if (failed) recentErrors.set(sessionId, Date.now())
                   const meta = getSessionMeta(sessionId)
                   postRemoteEvent({
                     action: 'notify',
-                    eventKey: 'completed:' + sessionId + ':' + Math.floor(Date.now() / 2000),
-                    kind: 'completed',
+                    eventKey: kind + ':' + sessionId + ':' + Math.floor(Date.now() / 2000),
+                    kind,
                     sessionId,
                     title: meta.title,
-                    body: '',
+                    body: failed ? '' : getRemoteAssistantText(sessionId),
                     isSubagent: meta.isSubagent,
                     isUngrouped: meta.isUngrouped,
                   })

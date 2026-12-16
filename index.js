@@ -179,7 +179,13 @@ export function apply(ctx, rawConfig = {}) {
 
   function getRemoteStatus() {
     try {
-      const client = ctx.get('dshRemoteClient', false)
+      const read = (target, name) => (typeof target?.get === 'function' ? target.get(name, false) : undefined)
+      const root = ctx.root
+      const client =
+        read(ctx, 'dsHarnessRemoteClient') ||
+        read(root, 'dsHarnessRemoteClient') ||
+        read(ctx, 'dshRemoteClient') ||
+        read(root, 'dshRemoteClient')
       const status = typeof client?.status === 'function' ? client.status() : null
       if (status && status.mode === 'remote') {
         const target = status.target
@@ -698,7 +704,8 @@ export function apply(ctx, rawConfig = {}) {
           kind,
           sessionId,
           title,
-          body: message,
+          body: kind === 'completed' ? '' : message,
+          getBody: kind === 'completed' && message ? (loc) => summarizeAssistantText(message, loc, 88) : undefined,
           isSubagent: Boolean(body?.isSubagent),
           isUngrouped: Boolean(body?.isUngrouped),
         })

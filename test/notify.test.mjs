@@ -575,6 +575,19 @@ await runTest('ds-harness-remote local forwarding route: mode guard, dedupe, loc
   assert.equal(remoteCfg.capabilities.remoteMode, true)
   assert.equal(remoteCfg.capabilities.remoteHostName, 'GPU-Box')
 
+  // Also supports dsHarnessRemoteClient on ctx.root (ds-harness-remote >= 0.6.x)
+  delete services.dshRemoteClient
+  ctx.root = {
+    get(key) {
+      return key === 'dsHarnessRemoteClient'
+        ? { status: () => ({ mode: 'remote', target: { deviceId: 'dev-2', name: 'Remote-Mac' } }) }
+        : undefined
+    },
+  }
+  const v6Cfg = await (await routes.get('/api/dsh-notify/config').fetch(new Request(baseUrl + '/api/dsh-notify/config'))).json()
+  assert.equal(v6Cfg.capabilities.remoteMode, true)
+  assert.equal(v6Cfg.capabilities.remoteHostName, 'Remote-Mac')
+
   // Open SSE client to observe forwarded notifications
   const sse = await webRoutes.get('/dsh-notify/events').resource(
     new Request(baseUrl + '/dsh-notify/events?clientId=rc1'),
@@ -644,6 +657,22 @@ await runTest('ds-harness-remote local forwarding route: mode guard, dedupe, loc
   }))).json()
   assert.equal(ungAllowed.notified, true)
   await readNext()
+
+  // Completed remote session with markdown body summarizes cleanly
+  const compSummaryRes = await (await routes.get('/api/dsh-notify/remote-event').fetch(new Request(baseUrl + '/api/dsh-notify/remote-event', {
+    method: 'POST',
+    body: JSON.stringify({
+      action: 'notify',
+      eventKey: 'comp-sum-1',
+      kind: 'completed',
+      sessionId: 'rem-sum',
+      title: 'Remote Summary',
+      body: '**Done**: updated `foo_bar` successfully.',
+    }),
+  }))).json()
+  assert.equal(compSummaryRes.notified, true)
+  const compSummaryEv = await readNext()
+  assert.equal(compSummaryEv.notification.body, 'Done: updated foo_bar successfully.')
 
   // Enable muteUngrouped and verify ungrouped remote session is suppressed
   services.configEditor = { async edit(_e, fn) { fn({}) } }
@@ -810,6 +839,18 @@ await runTest('client foreground state: event-driven (no polling), bounded retry
         }),
         subscribe: () => () => {},
       },
+      binding(id) {
+        if (id !== 's2') return undefined
+        return {
+          eventSource: {
+            getSnapshot: () => ({
+              entries: [
+                { event: { type: 'assistant/message', data: { message: { content: [{ type: 'text', text: 'Remote task finished cleanly.' }] } } } },
+              ],
+            }),
+          },
+        }
+      },
     },
     layout: { panelInfo: { getSnapshot: () => ({ activePanelId: null }), subscribe: () => () => {} }, selectPanel() {} },
     slots: { inject() {}, register() { return () => {} } },
@@ -916,8 +957,19 @@ await runTest('client foreground state: event-driven (no polling), bounded retry
   assert.equal(remoteEvents.length, 1)
   assert.equal(remoteEvents[0].sessionId, 's2')
   assert.equal(remoteEvents[0].kind, 'completed')
+  assert.equal(remoteEvents[0].body, 'Remote task finished cleanly.')
   assert.equal(remoteEvents[0].isSubagent, false)
   assert.equal(remoteEvents[0].isUngrouped, false)
+
+  // 6. Remote mode bridge emits error when completionFailed is true
+  statusMap = new Map([['s2', { running: true }]])
+  for (const fn of statusListeners) fn()
+  statusMap = new Map([['s2', { running: false, completionFailed: true }]])
+  for (const fn of statusListeners) fn()
+  await Promise.resolve()
+  assert.equal(remoteEvents.length, 2)
+  assert.equal(remoteEvents[1].sessionId, 's2')
+  assert.equal(remoteEvents[1].kind, 'error')
 
   for (const fn of cleanups) fn()
   assert.equal(timeouts.size, 0)
