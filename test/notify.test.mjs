@@ -397,6 +397,31 @@ await runTest('Host plugin lifecycle, routes, prepend waterfall, ASK_TIMED_OUT, 
   assert.equal(groupedNotify.notification.kind, 'completed')
   await readNextData(r2)
 
+  // Entering a session with an active notification automatically dismisses it (once)
+  await routes.get('/api/dsh-notify/state').fetch(new Request(baseUrl + '/api/dsh-notify/state', {
+    method: 'POST',
+    body: JSON.stringify({ clientId: 'c1', activeSessionId: 'sess-1', activePanelId: 'plugins', visible: true, focused: true, settingsOpen: false }),
+  }))
+  await routes.get('/api/dsh-notify/state').fetch(new Request(baseUrl + '/api/dsh-notify/state', {
+    method: 'POST',
+    body: JSON.stringify({ clientId: 'c1', activeSessionId: 'sess-1', activePanelId: null, visible: true, focused: true, settingsOpen: true }),
+  }))
+  await routes.get('/api/dsh-notify/state').fetch(new Request(baseUrl + '/api/dsh-notify/state', {
+    method: 'POST',
+    body: JSON.stringify({ clientId: 'c1', activeSessionId: 'sess-1', activePanelId: null, visible: true, focused: false, settingsOpen: false }),
+  }))
+  // Now user actively views sess-1 -> dismiss broadcasts to both clients
+  await routes.get('/api/dsh-notify/state').fetch(new Request(baseUrl + '/api/dsh-notify/state', {
+    method: 'POST',
+    body: JSON.stringify({ clientId: 'c1', activeSessionId: 'sess-1', activePanelId: null, visible: true, focused: true, settingsOpen: false }),
+  }))
+  const enterDismiss1 = await readNextData(r1)
+  const enterDismiss2 = await readNextData(r2)
+  assert.equal(enterDismiss1.type, 'dismiss')
+  assert.equal(enterDismiss1.sessionId, 'sess-1')
+  assert.equal(enterDismiss2.type, 'dismiss')
+  assert.equal(enterDismiss2.sessionId, 'sess-1')
+
   await r1.cancel()
   await r2.cancel()
   for (const fn of cleanups) fn()

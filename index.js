@@ -4,6 +4,7 @@ import {
   normalizeConfig,
   isSubagentSession,
   isUngroupedSession,
+  isViewingSession,
   shouldSuppressNotification,
   pickClientContext,
 } from './lib/config.js'
@@ -128,6 +129,7 @@ export function apply(ctx, rawConfig = {}) {
   const lastNotifiedAt = new Map()
   const pendingContinuedQuestions = new Map()
   const pendingErrorTimers = new Map()
+  const activeNotificationSessions = new Set()
   const recentRemoteEvents = new Map()
   const REMOTE_DEDUPE_TTL_MS = 4000
   const encoder = new TextEncoder()
@@ -145,12 +147,16 @@ export function apply(ctx, rawConfig = {}) {
   const overlayOptions = {
     logger: ctx.logger,
     onClick(sessionId) {
-      if (sessionId) pendingContinuedQuestions.delete(sessionId)
+      if (sessionId) {
+        pendingContinuedQuestions.delete(sessionId)
+        activeNotificationSessions.delete(sessionId)
+      }
       broadcast({ type: 'focus-session', sessionId: sessionId || '' })
     },
     onDismiss(sessionId) {
       if (!sessionId) return
       pendingContinuedQuestions.delete(sessionId)
+      activeNotificationSessions.delete(sessionId)
       broadcast({ type: 'dismiss', sessionId })
     },
     onFallback(failedNotifications) {
@@ -327,12 +333,16 @@ export function apply(ctx, rawConfig = {}) {
       useWebFallback: !shownNative,
     })
 
-    if (sessionId) lastNotifiedAt.set(sessionId, now)
+    if (sessionId) {
+      activeNotificationSessions.add(sessionId)
+      lastNotifiedAt.set(sessionId, now)
+    }
     return true
   }
 
   function dismissSessionNotification(sessionId) {
     if (!sessionId) return
+    activeNotificationSessions.delete(sessionId)
     overlay.dismiss(sessionId)
     broadcast({ type: 'dismiss', sessionId })
   }
@@ -611,7 +621,8 @@ export function apply(ctx, rawConfig = {}) {
         if (!clientId) {
           return jsonResponse({ ok: false, error: 'clientId is required' }, 400)
         }
-        clientStates.set(clientId, {
+        const now = Date.now()
+        const nextState = {
           activeSessionId: typeof body.activeSessionId === 'string' ? body.activeSessionId : null,
           activePanelId: typeof body.activePanelId === 'string' ? body.activePanelId : null,
           visible: Boolean(body.visible),
@@ -619,8 +630,12 @@ export function apply(ctx, rawConfig = {}) {
           settingsOpen: Boolean(body.settingsOpen),
           theme: body.theme === 'light' ? 'light' : 'dark',
           locale: typeof body.locale === 'string' ? body.locale : 'zh',
-          updatedAt: Date.now(),
-        })
+          updatedAt: now,
+        }
+        clientStates.set(clientId, nextState)
+        if (isViewingSession(nextState, nextState.activeSessionId, now) && activeNotificationSessions.has(nextState.activeSessionId)) {
+          dismissSessionNotification(nextState.activeSessionId)
+        }
         return jsonResponse({ ok: true })
       },
     }),
@@ -659,6 +674,7 @@ export function apply(ctx, rawConfig = {}) {
       methods: ['POST'],
       requestBody: 'buffered',
       fetch: async () => {
+        activeNotificationSessions.clear()
         overlay.dismissAll()
         broadcast({ type: 'dismiss', all: true })
         return jsonResponse({ ok: true })
